@@ -24,6 +24,9 @@
     <string name="theme_system">సిస్టమ్‌ను అనుసరించు</string>
     <string name="theme_light">లైట్ మోడ్</string>
     <string name="theme_dark">డార్క్ మోడ్</string>
+    <string name="theme_oled">OLED పిచ్-బ్లాక్</string>
+    <string name="theme_wallpaper">వాల్‌పేపర్ రంగులు</string>
+    <string name="theme_cycle_description">థీమ్: %1$s. %2$s కోసం నొక్కండి.</string>
 
     <string name="biometric_title">బయోమెట్రిక్ లాక్</string>
     <string name="biometric_subtitle">యాప్‌ను తెరవడానికి ప్రామాణీకరణ అవసరం</string>
@@ -216,9 +219,28 @@
     <string name="no_modifications_tracked">ఇంకా ఎలాంటి మార్పులు నమోదు కాలేదు</string>
     <string name="expires_today">ఈరోజే గడువు ముగుస్తుంది</string>
     <string name="days_left">%d రోజులు మిగిలి ఉన్నాయి</string>
+    <string name="trash_transaction_history">లావాదేవీల చరిత్ర</string>
+    <string name="trash_tab_deleted">తొలగించినవి</string>
+    <string name="trash_tab_edited">మార్చినవి</string>
+    <string name="trash_hint_deleted">30 రోజులు ఉంచబడతాయి. తిరిగి తేవడానికి అంశంపై నొక్కండి.</string>
+    <string name="trash_hint_edited">మీరు మార్చిన రికార్డుల పాత వెర్షన్లు.</string>
+    <string name="trash_empty_body">తొలగించిన అంశాలు ఇక్కడ 30 రోజులు ఉంటాయి.</string>
+    <string name="edited_empty_body">మీరు రికార్డును మార్చినప్పుడు, దాని పాత వెర్షన్ ఇక్కడ కనిపిస్తుంది.</string>
+    <string name="trash_restore">పునరుద్ధరించు</string>
+    <string name="trash_restore_version">ఈ వెర్షన్‌ను పునరుద్ధరించు</string>
+    <string name="trash_delete_forever">శాశ్వతంగా తొలగించు</string>
+    <string name="trash_remove_from_history">చరిత్ర నుండి తొలగించు</string>
+    <string name="trash_delete_forever_title">శాశ్వతంగా తొలగించాలా?</string>
+    <string name="trash_delete_forever_message">ఈ రికార్డు శాశ్వతంగా తొలగించబడుతుంది. దీన్ని రద్దు చేయలేరు.</string>
+    <string name="trash_item_note">గమనిక</string>
+    <string name="trash_item_entry">ఎంట్రీ</string>
+    <string name="trash_untitled">శీర్షిక లేదు</string>
+    <string name="trash_earlier_version">పాత వెర్షన్</string>
+    <string name="trash_clear_all_cd">అన్నీ క్లియర్ చేయి</string>
     <string name="delete_transaction_title">లావాదేవీని తొలగించాలా?</string>
     <string name="delete_transaction_message">మీరు ఖచ్చితంగా ఈ లావాదేవీని తొలగించాలనుకుంటున్నారా?</string>
     <string name="delete">తొలగించు</string>
+    <string name="swipe_edit">సవరించు</string>
 
     <!-- AI Assistant Examples & AI Input -->
     <string name="ai_example_1">ఈ నెల నా ఖర్చులను సంగ్రహించండి</string>
@@ -333,6 +355,7 @@
     <string name="bill_marked_paid_notification">%1$s చెల్లించినట్లు గుర్తించబడింది &amp; ₹%2$s నమోదు చేయబడింది</string>
     <!-- Undo -->
     <string name="undo">రద్దు చేయి</string>
+    <string name="notification_dismiss">మూసివేయి</string>
     <string name="undo_deleted">తొలగించబడింది</string>
     <string name="undo_saved">సేవ్ చేయబడింది</string>
     <string name="undo_updated">నవీకరించబడింది</string>
@@ -384,6 +407,8 @@
     <string name="wrapped_share_text">Spendly లో నా %1$s</string>
     <string name="wrapped_settings_title">నెలవారీ Wrapped</string>
     <string name="wrapped_settings_subtitle">ఒక్క చూపులో మీ నెల</string>
+    <string name="weekly_wrapped_settings_title">వారపు ఫ్లాష్‌కార్డ్‌లు</string>
+    <string name="weekly_wrapped_settings_subtitle">ఒక చూపులో మీ వారం</string>
     <string name="wrapped_channel_name">నెలవారీ Wrapped</string>
     <string name="wrapped_channel_description">నెలకు ఒకసారి, మీ Wrapped సిద్ధమైనప్పుడు</string>
     <string name="wrapped_notification_teaser">మీరు %1$s లో %2$s ఖర్చు చేశారు, ఎక్కువగా %3$s కోసం. మీ Wrapped చూడటానికి ట్యాప్ చేయండి.</string>
@@ -500,9 +525,9 @@
 
     <!-- Customization -->
     <string name="customize_payment_apps">పేమెంట్ యాప్‌లను అనుకూలీకరించండి</string>
-    <string name="reorder_apps_subtitle">మీకు నచ్చిన యాప్‌లను మొదట ఉంచండి</string>
+    <string name="reorder_apps_subtitle">యాప్‌ల క్రమం మార్చడానికి కార్డ్‌ను నొక్కి పట్టి లాగండి</string>
     <string name="customize_categories">కేటగిరీలను అనుకూలీకరించండి</string>
-    <string name="reorder_categories_subtitle">మీకు ముఖ్యమైన కేటగిరీలను మొదట ఉంచండి</string>
+    <string name="reorder_categories_subtitle">కేటగిరీల క్రమం మార్చడానికి కార్డ్‌ను నొక్కి పట్టి లాగండి</string>
     <string name="reset_default">యథాస్థానానికి మార్చు</string>
     <string name="save_order">ఆర్డర్‌ను సేవ్ చేయి</string>
 
@@ -512,6 +537,10 @@
     <string name="category_name_required">వర్గం పేరు నమోదు చేయండి</string>
     <string name="saved_for_next_time">తదుపరిసారి కోసం జాబితాలో సేవ్ చేయబడుతుంది</string>
     <string name="remove_from_list">జాబితా నుండి తీసివేయండి</string>
+    <string name="drag_to_reorder">క్రమం మార్చడానికి లాగండి</string>
+    <string name="pin_to_top">పైకి పిన్ చేయండి</string>
+    <string name="move_up">పైకి జరపండి</string>
+    <string name="move_down">కిందికి జరపండి</string>
     <string name="custom_presets_title">యాప్‌లు &amp; వర్గాలు</string>
     <string name="custom_presets_subtitle">మీ స్వంతవి జోడించండి - AI ట్రాక్ వీటిని కూడా ఉపయోగిస్తుంది</string>
     <string name="custom_presets_sheet_hint">ఖర్చు నమోదు చేసేటప్పుడు కనిపిస్తాయి. AI ట్రాక్ మీ ఎంట్రీలను గుర్తించడానికి వీటిని ఉపయోగిస్తుంది.</string>

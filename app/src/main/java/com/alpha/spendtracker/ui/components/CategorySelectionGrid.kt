@@ -224,7 +224,7 @@ fun CategorySelectionGrid(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(items, key = { it.canonicalName }) { item ->
+        items(items, key = { it.canonicalName }, contentType = { "categoryTile" }) { item ->
             val isSelected = !addNewSelected && isCategorySelected(selectedCategory, item)
             CategoryGridTile(
                 item = item,
@@ -234,7 +234,7 @@ fun CategorySelectionGrid(
         }
         if (onAddNew != null) {
             // "|" can't appear in a saved name (CustomPresets.cleanName strips it), so this key can't clash with a category.
-            item(key = "|add_new") {
+            item(key = "|add_new", contentType = "categoryTile") {
                 val primary = MaterialTheme.colorScheme.primary
                 val label = stringResource(R.string.category_add_new)
                 val addItem = remember(label, primary) { CategoryPresetItem("|add_new", label, Icons.Rounded.Add, primary, primary) }

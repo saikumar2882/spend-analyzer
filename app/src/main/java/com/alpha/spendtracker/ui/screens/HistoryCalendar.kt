@@ -452,7 +452,7 @@ private fun DaySpendsSheet(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
-                items(spends, key = { it.uuid }) { spend ->
+                items(spends, key = { it.uuid }, contentType = { "spendRow" }) { spend ->
                     SwipeableLogCard(
                         onEdit = { onEditSpend(spend) },
                         onDelete = { onDeleteSpend(spend) }

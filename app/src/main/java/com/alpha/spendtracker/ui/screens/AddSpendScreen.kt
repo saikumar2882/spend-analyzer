@@ -24,19 +24,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Tune
+import com.alpha.spendtracker.ui.components.IndianAmountGrouping
 import com.alpha.spendtracker.ui.components.CustomizeAppPresetsSheet
 import com.alpha.spendtracker.ui.components.CustomizeCategoryPresetsSheet
 import com.alpha.spendtracker.ui.components.getOrderedAppPresets
@@ -104,6 +115,16 @@ import com.alpha.spendtracker.util.isSameDay
 import com.alpha.spendtracker.util.yesterdayMillis
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+// LazyColumn item keys of the form, used to scroll an off-screen text field into composition before focusing it.
+private const val ITEM_AMOUNT = "amount"
+private const val ITEM_APPS = "apps"
+private const val ITEM_CUSTOM_APP = "customApp"
+private const val ITEM_DATE = "date"
+private const val ITEM_CATEGORY = "category"
+private const val ITEM_PERSON = "person"
+private const val ITEM_NOTES = "notes"
+private const val ITEM_SAVE = "save"
 
 data class NewSpend(
     val preset: AppPreset,
@@ -220,6 +241,93 @@ fun AddSpendScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    // Keyboard flow: each text field's IME key moves to the next *visible* text field (never to a chip or
+    // button), and the last one (Notes, always shown) saves exactly as the Save button does.
+    val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val amountFocus = remember { FocusRequester() }
+    val customAppFocus = remember { FocusRequester() }
+    val newCategoryFocus = remember { FocusRequester() }
+    val personFocus = remember { FocusRequester() }
+    val notesFocus = remember { FocusRequester() }
+    val showCustomAppField = selectedPreset.id == "other"
+    // The LazyColumn's items in display order. Must match the `item(key = …)` calls below: an off-screen
+    // row is not composed, so its FocusRequester is unattached until we scroll to its index.
+    val itemKeys = buildList {
+        add(ITEM_AMOUNT)
+        add(ITEM_APPS)
+        if (showCustomAppField) add(ITEM_CUSTOM_APP)
+        add(ITEM_DATE)
+        add(ITEM_CATEGORY)
+        if (isLendBorrow) add(ITEM_PERSON)
+        add(ITEM_NOTES)
+        add(ITEM_SAVE)
+    }
+    // Visible text fields in order, with the row each lives in (the new-category field sits in the category row).
+    val textFields = buildList {
+        add(ITEM_AMOUNT to amountFocus)
+        if (showCustomAppField) add(ITEM_CUSTOM_APP to customAppFocus)
+        if (addingCategory) add(ITEM_CATEGORY to newCategoryFocus)
+        if (isLendBorrow) add(ITEM_PERSON to personFocus)
+        add(ITEM_NOTES to notesFocus)
+    }
+    fun focusNextAfter(current: FocusRequester) {
+        val position = textFields.indexOfFirst { it.second == current }
+        val (key, next) = textFields.getOrNull(position + 1) ?: return
+        coroutineScope.launch {
+            if (listState.layoutInfo.visibleItemsInfo.none { it.key == key }) {
+                listState.animateScrollToItem(itemKeys.indexOf(key))
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
+            }
+            next.requestFocus()
+        }
+    }
+
+    // One path for the Save button and the keyboard's Done key. Returns false when validation stopped it.
+    val submit: () -> Boolean = submit@{
+        val parsedAmount = amountInput.toDoubleOrNull()
+        val amtIssue = when {
+            parsedAmount == null -> "Enter an amount to continue"
+            parsedAmount <= 0.0 -> "Amount must be greater than ₹0"
+            else -> null
+        }
+
+        amountError = amtIssue
+        customAppError = null
+        categoryError = null
+
+        if (amtIssue != null) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(amtIssue) }
+            return@submit false
+        }
+        if (addingCategory && typedCategory.isBlank()) {
+            categoryError = categoryRequiredMessage
+            coroutineScope.launch { snackbarHostState.showSnackbar(categoryRequiredMessage) }
+            return@submit false
+        }
+
+        val finalNotes = if (isLendBorrow) buildLendBorrowNotes(personNameInput, notesInput) else notesInput
+
+        // A name typed under "Other Platform" that is already in the list means that app.
+        val typedApp = CustomPresets.cleanName(customAppNameInput)
+        val knownApp = if (selectedPreset.id == "other" && typedApp.isNotBlank()) customPresets.resolveApp(typedApp) else null
+        val finalPreset = knownApp ?: selectedPreset
+        if (finalPreset.id == "other" && typedApp.isNotBlank()) onAddCustomApp(typedApp)
+        if (addingCategory && customPresets.resolveCategory(typedCategory) == null) onAddCustomCategory(typedCategory)
+
+        onSave(
+            NewSpend(
+                preset = finalPreset,
+                amount = parsedAmount!!,
+                purpose = effectivePurpose.ifBlank { "Miscellaneous" },
+                notes = finalNotes,
+                customAppName = if (finalPreset.id == "other") typedApp.ifBlank { "Other" } else "",
+                timestamp = transactionTimestamp
+            )
+        )
+        true
+    }
+
     // Opening an existing log keeps its stored purpose: the app-based suggestions below are for when
     // the user changes the app, not for the first composition (which would turn a Swiggy log saved
     // as "Groceries" into "Food & Dining" just by opening it).
@@ -263,10 +371,15 @@ fun AddSpendScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                // MainActivity is edge-to-edge with no adjustResize, so without this the keyboard covers the
+                // lower fields and the IME "Next" chain would move focus to a field the user cannot see.
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp)
@@ -274,8 +387,10 @@ fun AddSpendScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
-            item {
+            item(key = ITEM_AMOUNT, contentType = "amountCard") {
                 AmountInputCard(
+                    focusRequester = amountFocus,
+                    onNext = { focusNextAfter(amountFocus) },
                     amount = amountInput,
                     onAmountChange = {
                         amountInput = it
@@ -290,7 +405,7 @@ fun AddSpendScreen(
                 )
             }
 
-            item {
+            item(key = ITEM_APPS, contentType = "appPicker") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionTitle(
                         text = stringResource(R.string.select_payment_app),
@@ -300,7 +415,7 @@ fun AddSpendScreen(
                         val gap = 12.dp
                         val cardWidth = (maxWidth - gap * 3) / 4
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            items(orderedAppPresets, key = { it.id }) { preset ->
+                            items(orderedAppPresets, key = { it.id }, contentType = { "appPreset" }) { preset ->
                                 Box(modifier = Modifier.width(cardWidth)) {
                                     PresetGridCard(
                                         preset = preset,
@@ -314,8 +429,8 @@ fun AddSpendScreen(
                 }
             }
 
-            if (selectedPreset.id == "other") {
-                item {
+            if (showCustomAppField) {
+                item(key = ITEM_CUSTOM_APP, contentType = "customAppField") {
                     OutlinedTextField(
                         value = customAppNameInput,
                         onValueChange = {
@@ -334,6 +449,8 @@ fun AddSpendScreen(
                             }
                         } else null,
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusNextAfter(customAppFocus) }),
                         isError = customAppError != null,
                         supportingText = when {
                             customAppError != null -> ({ Text(customAppError.orEmpty()) })
@@ -341,7 +458,7 @@ fun AddSpendScreen(
                                 ({ Text(stringResource(R.string.saved_for_next_time)) })
                             else -> null
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(customAppFocus),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -351,7 +468,7 @@ fun AddSpendScreen(
                 }
             }
 
-            item {
+            item(key = ITEM_DATE, contentType = "dateRow") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle(stringResource(R.string.date_and_time))
                     DateSelectorRow(
@@ -362,7 +479,7 @@ fun AddSpendScreen(
                 }
             }
 
-            item {
+            item(key = ITEM_CATEGORY, contentType = "categoryPicker") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle(
                         text = stringResource(R.string.category),
@@ -388,6 +505,8 @@ fun AddSpendScreen(
                             },
                             label = { Text(stringResource(R.string.enter_category_name)) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusNextAfter(newCategoryFocus) }),
                             isError = categoryError != null,
                             supportingText = when {
                                 categoryError != null -> ({ Text(categoryError.orEmpty()) })
@@ -395,7 +514,7 @@ fun AddSpendScreen(
                                     ({ Text(stringResource(R.string.saved_for_next_time)) })
                                 else -> null
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().focusRequester(newCategoryFocus),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -407,7 +526,7 @@ fun AddSpendScreen(
             }
 
             if (isLendBorrow) {
-                item {
+                item(key = ITEM_PERSON, contentType = "personField") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle("Name of Person")
                         OutlinedTextField(
@@ -415,7 +534,9 @@ fun AddSpendScreen(
                             onValueChange = { personNameInput = it },
                             placeholder = { Text("E.g. Alex, Ram, Rahul...") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusNextAfter(personFocus) }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(personFocus),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -426,7 +547,7 @@ fun AddSpendScreen(
                 }
             }
 
-            item {
+            item(key = ITEM_NOTES, contentType = "notesField") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle(stringResource(R.string.note_detail_optional))
                     OutlinedTextField(
@@ -434,7 +555,14 @@ fun AddSpendScreen(
                         onValueChange = { notesInput = it },
                         placeholder = { Text("E.g. Groceries, Lunch, Movie tickets...") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        // Notes is always the last field: Done saves. Clearing focus first drops the keyboard,
+                        // so on a validation error the inline message and snackbar are not hidden behind it.
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            focusManager.clearFocus()
+                            submit()
+                        }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(notesFocus),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -444,51 +572,10 @@ fun AddSpendScreen(
                 }
             }
 
-            item {
+            item(key = ITEM_SAVE, contentType = "saveButton") {
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
-                    onClick = {
-                        val parsedAmount = amountInput.toDoubleOrNull()
-                        val amtIssue = when {
-                            parsedAmount == null -> "Enter an amount to continue"
-                            parsedAmount <= 0.0 -> "Amount must be greater than ₹0"
-                            else -> null
-                        }
-
-                        amountError = amtIssue
-                        customAppError = null
-                        categoryError = null
-
-                        if (amtIssue != null) {
-                            coroutineScope.launch { snackbarHostState.showSnackbar(amtIssue) }
-                            return@Button
-                        }
-                        if (addingCategory && typedCategory.isBlank()) {
-                            categoryError = categoryRequiredMessage
-                            coroutineScope.launch { snackbarHostState.showSnackbar(categoryRequiredMessage) }
-                            return@Button
-                        }
-
-                        val finalNotes = if (isLendBorrow) buildLendBorrowNotes(personNameInput, notesInput) else notesInput
-
-                        // A name typed under "Other Platform" that is already in the list means that app.
-                        val typedApp = CustomPresets.cleanName(customAppNameInput)
-                        val knownApp = if (selectedPreset.id == "other" && typedApp.isNotBlank()) customPresets.resolveApp(typedApp) else null
-                        val finalPreset = knownApp ?: selectedPreset
-                        if (finalPreset.id == "other" && typedApp.isNotBlank()) onAddCustomApp(typedApp)
-                        if (addingCategory && customPresets.resolveCategory(typedCategory) == null) onAddCustomCategory(typedCategory)
-
-                        onSave(
-                            NewSpend(
-                                preset = finalPreset,
-                                amount = parsedAmount!!,
-                                purpose = effectivePurpose.ifBlank { "Miscellaneous" },
-                                notes = finalNotes,
-                                customAppName = if (finalPreset.id == "other") typedApp.ifBlank { "Other" } else "",
-                                timestamp = transactionTimestamp
-                            )
-                        )
-                    },
+                    onClick = { submit() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
@@ -572,6 +659,8 @@ private fun SectionTitle(
 
 @Composable
 private fun AmountInputCard(
+    focusRequester: FocusRequester,
+    onNext: () -> Unit,
     amount: String,
     onAmountChange: (String) -> Unit,
     onClear: () -> Unit,
@@ -622,7 +711,10 @@ private fun AmountInputCard(
                         textAlign = TextAlign.Start,
                         color = MaterialTheme.colorScheme.onSurface
                     ),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    // 150000 reads as 1,50,000 while typing; the value itself stays raw digits.
+                    visualTransformation = IndianAmountGrouping,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { onNext() }),
                     singleLine = true,
                     isError = isError,
                     colors = TextFieldDefaults.colors(
@@ -634,7 +726,7 @@ private fun AmountInputCard(
                         unfocusedIndicatorColor = Color.Transparent,
                         errorIndicatorColor = Color.Transparent
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester)
                 )
                 if (amount.isNotBlank()) {
                     IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {

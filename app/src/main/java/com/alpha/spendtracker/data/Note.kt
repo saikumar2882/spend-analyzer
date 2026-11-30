@@ -1,6 +1,7 @@
 package com.alpha.spendtracker.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.google.firebase.firestore.IgnoreExtraProperties
 
@@ -34,7 +35,7 @@ data class Note(
  * of user-defined [customFields] (extra title + value pairs).
  */
 @IgnoreExtraProperties
-@Entity(tableName = "note_entries")
+@Entity(tableName = "note_entries", indices = [Index(value = ["noteUuid"])])
 data class NoteEntry(
     @PrimaryKey val uuid: String = "",
     val userId: String = "",
@@ -77,7 +78,7 @@ object NoteItemType {
  * Synced like every other collection (uuid PK / userId / updatedAt LWW / deleted tombstone).
  */
 @IgnoreExtraProperties
-@Entity(tableName = "note_history")
+@Entity(tableName = "note_history", indices = [Index(value = ["userId", "historyType", "recordedAt"])])
 data class NoteHistory(
     @PrimaryKey val historyUuid: String = "",
     val userId: String = "",

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -93,6 +95,9 @@ import kotlin.math.abs
 
 private val SegmentedCellHeight = 40.dp
 private val SegmentedGap = 4.dp
+// The in-card chart toggle sits inside an already padded card, so it runs a little
+// shorter than the top-level time filter; 36dp + 4dp track padding keeps a 44dp hit row.
+private val ChartToggleCellHeight = 36.dp
 
 @Composable
 fun TimeFilterSelectorRow(
@@ -113,8 +118,8 @@ fun TimeFilterSelectorRow(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+        shape = CircleShape,
         border = null
     ) {
         Row(
@@ -139,7 +144,7 @@ fun TimeFilterSelectorRow(
                         .weight(1f)
                         .heightIn(min = SegmentedCellHeight)
                         .scale(scale),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     // Solid brand fill is the whole selected signal — no outline on top of it.
                     color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                     border = null
@@ -208,12 +213,12 @@ fun TotalSpentHeroCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.03f),
+            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+        border = null,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(Spacing.lg)) {
@@ -363,7 +368,7 @@ fun EmptyStateCard() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = Spacing.md),
-        shape = RoundedCornerShape(Radius.lg),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
@@ -422,32 +427,36 @@ fun EmptyStateCard() {
  */
 @Composable
 fun QuickStatsRow(analytics: SpendingAnalytics, modifier: Modifier = Modifier) {
+    // IntrinsicSize.Min + fillMaxHeight keeps all three tiles the same height whether or
+    // not a tile draws the sparkline (the middle one used to sit visibly shorter).
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
         StatTile(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
             value = "₹${formatCurrencyRounded(analytics.dailyAverage)}",
             label = stringResource(R.string.daily_avg),
             showSparkline = true
         )
         StatTile(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
             value = getLocalizedPresetName(analytics.topCategory?.first ?: "UPI Apps"),
             label = stringResource(R.string.top_category),
             showSparkline = false
         )
         if (analytics.projectedTotal != null) {
             StatTile(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 value = "₹${formatCurrencyRounded(analytics.projectedTotal)}",
                 label = stringResource(R.string.projected_spend),
                 showSparkline = true
             )
         } else {
             StatTile(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 value = analytics.transactionCount.toString(),
                 label = stringResource(R.string.transactions),
                 showSparkline = false
@@ -517,7 +526,7 @@ private fun StatTile(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
@@ -526,12 +535,12 @@ private fun StatTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp, start = 14.dp, end = 14.dp, bottom = 12.dp)
+                .padding(horizontal = Spacing.md, vertical = Spacing.sm + 2.dp)
         ) {
             val valueStyle = if (value.length > 10) {
-                MaterialTheme.typography.titleMedium.asMoney()
+                MaterialTheme.typography.titleSmall.asMoney()
             } else {
-                MaterialTheme.typography.titleLarge.asMoney()
+                MaterialTheme.typography.titleMedium.asMoney()
             }
             Text(
                 text = value,
@@ -540,20 +549,20 @@ private fun StatTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (showSparkline) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(6.dp)
                 ) {
                     val w = size.width
                     val h = size.height
@@ -568,7 +577,7 @@ private fun StatTile(
                     drawPath(
                         path = path,
                         color = accent.copy(alpha = 0.85f),
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
@@ -590,7 +599,7 @@ fun WhereItWentCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(Radius.lg),
+        shape = RoundedCornerShape(24.dp),
         border = null
     ) {
         Column(modifier = Modifier.padding(Spacing.md)) {
@@ -601,8 +610,11 @@ fun WhereItWentCard(
             ) {
                 Text(
                     text = stringResource(R.string.spending_breakdown),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (onViewAllClick != null) {
                     val viewAllInteraction = remember { MutableInteractionSource() }
@@ -622,9 +634,9 @@ fun WhereItWentCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(Spacing.md))
+            Spacer(modifier = Modifier.height(Spacing.sm))
             ChartToggle(selected = tab, onSelect = { tab = it })
-            Spacer(modifier = Modifier.height(Spacing.md))
+            Spacer(modifier = Modifier.height(Spacing.sm))
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
@@ -665,11 +677,11 @@ private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = RoundedCornerShape(16.dp),
+        shape = CircleShape,
         border = null
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier.padding(Spacing.xs),
             horizontalArrangement = Arrangement.spacedBy(SegmentedGap)
         ) {
             labels.forEachIndexed { index, label ->
@@ -684,9 +696,9 @@ private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
                     interactionSource = interactionSource,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = SegmentedCellHeight)
+                        .heightIn(min = ChartToggleCellHeight)
                         .scale(scale),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     // Solid brand fill is the whole selected signal — no outline on top of it.
                     color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
                     border = null
@@ -749,7 +761,7 @@ fun MonthlyBudgetCard(
                     onEditBudgetClick()
                 }
             ),
-        shape = RoundedCornerShape(Radius.lg),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
@@ -908,7 +920,7 @@ fun UpcomingBillsCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(Radius.lg),
+        shape = RoundedCornerShape(24.dp),
         border = null
     ) {
         Column(modifier = Modifier.padding(Spacing.md)) {

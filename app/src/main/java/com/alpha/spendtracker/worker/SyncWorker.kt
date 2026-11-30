@@ -97,17 +97,40 @@ class SyncWorker @AssistedInject constructor(
 
             try {
                 val prefs = aiPreferencesRepository.aiPreferencesFlow.first()
-                val settingsData = mapOf(
-                    "monthlyBudget" to prefs.monthlyBudget,
-                    "customApps" to prefs.customPresets.apps,
-                    "customCategories" to prefs.customPresets.categories,
-                    "userAppOrder" to prefs.userAppOrder,
-                    "userCategoryOrder" to prefs.userCategoryOrder,
-                    "updatedAt" to System.currentTimeMillis()
-                )
-                userDoc.collection("profile").document("settings")
-                    .set(settingsData, com.google.firebase.firestore.SetOptions.merge())
-                    .await()
+                val settingsRef = userDoc.collection("profile").document("settings")
+                val remoteSettings = settingsRef.get().await()
+                
+                val remoteUpdatedAt = remoteSettings.getLong("updatedAt") ?: 0L
+                val localUpdatedAt = prefs.settingsUpdatedAt
+                
+                if (localUpdatedAt >= remoteUpdatedAt) {
+                    val settingsData = mapOf(
+                        "monthlyBudget" to prefs.monthlyBudget,
+                        "customApps" to prefs.customPresets.apps,
+                        "customCategories" to prefs.customPresets.categories,
+                        "userAppOrder" to prefs.userAppOrder,
+                        "userCategoryOrder" to prefs.userCategoryOrder,
+                        "updatedAt" to localUpdatedAt
+                    )
+                    settingsRef.set(settingsData, com.google.firebase.firestore.SetOptions.merge()).await()
+                } else if (remoteSettings.exists()) {
+                    val budget = remoteSettings.getDouble("monthlyBudget")
+                    @Suppress("UNCHECKED_CAST")
+                    val apps = remoteSettings.get("customApps") as? List<String>
+                    @Suppress("UNCHECKED_CAST")
+                    val categories = remoteSettings.get("customCategories") as? List<String>
+                    @Suppress("UNCHECKED_CAST")
+                    val appOrder = remoteSettings.get("userAppOrder") as? List<String>
+                    @Suppress("UNCHECKED_CAST")
+                    val catOrder = remoteSettings.get("userCategoryOrder") as? List<String>
+
+                    if (budget != null) aiPreferencesRepository.updateMonthlyBudget(budget)
+                    if (apps != null || categories != null) {
+                        aiPreferencesRepository.setCustomPresets(apps ?: emptyList(), categories ?: emptyList())
+                    }
+                    if (appOrder != null) aiPreferencesRepository.updateAppOrder(appOrder)
+                    if (catOrder != null) aiPreferencesRepository.updateCategoryOrder(catOrder)
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(TAG, "Syncing user settings in background worker failed: ${e.message}")

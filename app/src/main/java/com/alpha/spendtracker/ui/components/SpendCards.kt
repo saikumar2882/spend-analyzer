@@ -12,10 +12,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,19 +30,26 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import com.alpha.spendtracker.R
+import com.alpha.spendtracker.ui.theme.motionDuration
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,9 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpha.spendtracker.util.rememberTranslatedText
-import com.alpha.spendtracker.data.HistoryType
 import com.alpha.spendtracker.data.Spend
-import com.alpha.spendtracker.data.SpendHistory
 import com.alpha.spendtracker.ui.icons.AppIcons
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
@@ -283,11 +286,15 @@ fun HistorySpendCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    // The search the list was filtered by; its matches are marked in the title and subtitle.
+    highlightQuery: String = ""
 ) {
     val (title, subtitle) = resolveTitleAndSubtitle(spend)
     val displayTitle by rememberTranslatedText(title)
     val displaySubtitle by rememberTranslatedText(subtitle)
+    val highlightedTitle = rememberSearchHighlight(displayTitle, highlightQuery)
+    val highlightedSubtitle = rememberSearchHighlight(displaySubtitle, highlightQuery)
     val isNoteLinked = spend.noteUuid.isNotBlank()
     val categoryAccent = getCategoryAccentColor(spend.purpose, spend.category)
     val appAccent = APP_COLOR_BY_NAME[spend.appName]
@@ -353,7 +360,7 @@ fun HistorySpendCard(
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = displayTitle,
+                            text = highlightedTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -366,7 +373,7 @@ fun HistorySpendCard(
                     if (displaySubtitle.isNotBlank()) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = displaySubtitle,
+                            text = highlightedSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -397,134 +404,6 @@ fun HistorySpendCard(
                     tint = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.size(20.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun CardActionButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color,
-    onClick: () -> Unit
-) {
-    IconButton(
-        onClick = onClick,
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = tint.copy(alpha = 0.14f),
-            contentColor = tint
-        )
-    ) {
-        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(Sizes.iconAction))
-    }
-}
-
-@Composable
-fun HistoryRecordCard(
-    history: SpendHistory,
-    onRestore: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val categoryAccent = getCategoryAccentColor(history.purpose, history.category)
-    val isDeleted = history.historyType == HistoryType.DELETED
-    
-    val daysLeft = if (isDeleted) {
-        val millisInDay = 24L * 60 * 60 * 1000
-        val elapsed = System.currentTimeMillis() - history.recordedAt
-        val remaining = (30 - (elapsed / millisInDay)).toInt()
-        remaining.coerceAtLeast(0)
-    } else null
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.md),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = null,
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(categoryAccent)
-            )
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = Spacing.md, vertical = Spacing.md)
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    DateBadge(timestamp = history.recordedAt, size = Sizes.dateBadgeCompact)
-                    Spacer(modifier = Modifier.width(Spacing.md))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = getLocalizedPresetName(history.appName),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.sm))
-                            Pill(
-                                text = history.historyType,
-                                container = if (isDeleted) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                content = if (isDeleted) MaterialTheme.colorScheme.onErrorContainer
-                                else MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-
-                        if (daysLeft != null) {
-                            Text(
-                                text = if (daysLeft == 0) "Expires today" else "$daysLeft days left",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (daysLeft <= 3) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Text(
-                            text = "₹${formatCurrency(history.amount)} · ${getLocalizedPresetName(history.purpose)}",
-                            style = MaterialTheme.typography.bodyMedium.asMoney(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(Spacing.sm))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    if (isDeleted) {
-                        CardActionButton(
-                            icon = Icons.Rounded.Restore,
-                            contentDescription = "Restore record",
-                            tint = MaterialTheme.colorScheme.primary,
-                            onClick = onRestore
-                        )
-                    }
-                    CardActionButton(
-                        icon = if (isDeleted) Icons.Rounded.DeleteForever else Icons.Rounded.Delete,
-                        contentDescription = if (isDeleted) "Permanently delete" else "Remove history",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = onDelete
-                    )
-                }
             }
         }
     }
@@ -567,24 +446,6 @@ fun DateBadge(
                 maxLines = 1
             )
         }
-    }
-}
-
-@Composable
-internal fun Pill(
-    text: String,
-    container: Color,
-    content: Color
-) {
-    Surface(color = container, shape = RoundedCornerShape(Radius.xxs)) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = Spacing.sm, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -652,16 +513,44 @@ fun SwipeableLogCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    // Defaults are the History/Dues "swipe right = Edit, swipe left = Delete"; the recycle bin
+    // reuses the same gesture as "Restore" / "Delete forever".
+    startLabel: String = stringResource(R.string.swipe_edit),
+    startIcon: ImageVector = Icons.Rounded.Edit,
+    endLabel: String = stringResource(R.string.delete),
+    endIcon: ImageVector = Icons.Rounded.Delete,
+    enableStartToEnd: Boolean = enabled,
+    enableEndToStart: Boolean = enabled,
     content: @Composable () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     val dismissState = rememberSwipeToDismissBoxState()
 
+    // One tick the moment the swipe passes the point where letting go acts (edit/delete), so the
+    // user feels that a release now does something; nothing on the way back or after the action.
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(dismissState) {
+        snapshotFlow { dismissState.targetValue }
+            .drop(1)
+            .collect { target ->
+                if (target != SwipeToDismissBoxValue.Settled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                }
+            }
+    }
+    val armed = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+    val reduceMotion = rememberReduceMotion()
+    val iconScale by animateFloatAsState(
+        targetValue = if (armed) 1.25f else 1f,
+        animationSpec = tween(motionDuration(150, reduceMotion)),
+        label = "swipeIconScale"
+    )
+
     SwipeToDismissBox(
         state = dismissState,
         modifier = modifier,
-        enableDismissFromStartToEnd = enabled,
-        enableDismissFromEndToStart = enabled,
+        enableDismissFromStartToEnd = enableStartToEnd,
+        enableDismissFromEndToStart = enableEndToStart,
         onDismiss = { dismissValue ->
             when (dismissValue) {
                 SwipeToDismissBoxValue.StartToEnd -> onEdit()
@@ -687,8 +576,8 @@ fun SwipeableLogCard(
                 else -> Alignment.Center
             }
             val icon = when {
-                isSwipingRight -> Icons.Rounded.Edit
-                isSwipingLeft -> Icons.Rounded.Delete
+                isSwipingRight -> startIcon
+                isSwipingLeft -> endIcon
                 else -> null
             }
             val tint = when {
@@ -697,8 +586,8 @@ fun SwipeableLogCard(
                 else -> Color.Unspecified
             }
             val text = when {
-                isSwipingRight -> "Edit"
-                isSwipingLeft -> "Delete"
+                isSwipingRight -> startLabel
+                isSwipingLeft -> endLabel
                 else -> ""
             }
 
@@ -715,11 +604,11 @@ fun SwipeableLogCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (isSwipingRight) {
-                            Icon(icon, contentDescription = text, tint = tint, modifier = Modifier.size(20.dp))
+                            Icon(icon, contentDescription = text, tint = tint, modifier = Modifier.size(20.dp).scale(iconScale))
                             Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = tint)
                         } else {
                             Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = tint)
-                            Icon(icon, contentDescription = text, tint = tint, modifier = Modifier.size(20.dp))
+                            Icon(icon, contentDescription = text, tint = tint, modifier = Modifier.size(20.dp).scale(iconScale))
                         }
                     }
                 }

@@ -191,6 +191,7 @@ fun AiConfirmationScreen(
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
+            visualTransformation = IndianAmountGrouping,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
         )
 

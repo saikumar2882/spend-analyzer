@@ -234,7 +234,7 @@ fun RecurringBillsScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
                 if (displayedSuggestions.isNotEmpty()) {
-                    item(key = "suggestions-header") {
+                    item(key = "suggestions-header", contentType = "sectionHeader") {
                         Text(
                             text = stringResource(R.string.subscription_suggestions_title),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -242,7 +242,7 @@ fun RecurringBillsScreen(
                             modifier = Modifier.padding(horizontal = Spacing.sm)
                         )
                     }
-                    items(displayedSuggestions, key = { "suggestion-${it.key}" }) { suggestion ->
+                    items(displayedSuggestions, key = { "suggestion-${it.key}" }, contentType = { "suggestion" }) { suggestion ->
                         SubscriptionSuggestionItem(
                             suggestion = suggestion,
                             onAdd = { acceptingSuggestion = suggestion },
@@ -250,7 +250,7 @@ fun RecurringBillsScreen(
                         )
                     }
                 }
-                items(displayedBills, key = { it.uuid }) { bill ->
+                items(displayedBills, key = { it.uuid }, contentType = { "billRow" }) { bill ->
                     SwipeableLogCard(
                         onEdit = { editingBill = bill },
                         onDelete = { billToDelete = bill }

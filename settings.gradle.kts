@@ -25,3 +25,5 @@ dependencyResolutionManagement {
 rootProject.name = "My Application"
 
 include(":app")
+// Generates the app's Baseline Profile and measures cold start. Needs a device; see the module.
+include(":baselineprofile")

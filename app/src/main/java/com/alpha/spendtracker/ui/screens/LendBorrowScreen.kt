@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -79,9 +81,15 @@ fun LendBorrowScreen(
     onShowNotification: (String, NotificationType) -> Unit = { _, _ -> },
     // Hoisted by the caller so open/closed months survive leaving the screen (see MonthChoices).
     monthChoices: MonthChoices = rememberMonthChoices(),
+    // Bumped by the caller when the Dues tab is tapped while already on Dues.
+    scrollToTopSignal: Int = 0,
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    // One state for both layouts' list: only one of them is ever composed. Comes back where it was after
+    // an edit that morphed from a row, so the row is there to shrink back into.
+    val listState = rememberSpendMorphListState()
+    ScrollToTopOnSignal(listState, scrollToTopSignal)
     val mainTabs = listOf(stringResource(R.string.you_lent), stringResource(R.string.you_borrowed))
     var spendToDelete by remember { mutableStateOf<Spend?>(null) }
 
@@ -184,30 +192,16 @@ fun LendBorrowScreen(
         }
     }
 
-    val filteredSpends = remember(allSpends, selectedTab, searchQuery, selectedTimeFilter, customDateRange) {
-        val purpose = if (selectedTab == 0) "Lending" else "Borrowing"
-        val q = searchQuery.trim()
-
-        val calendar = Calendar.getInstance()
-        val startOfToday = calendar.apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val (filterStart, filterEnd) = getTimeBounds(selectedTimeFilter, startOfToday, calendar, customDateRange)
-
-        allSpends.filter { spend ->
-            val matchesPurpose = spend.purpose == purpose
-            val matchesQuery = q.isEmpty() ||
-                spend.notes.contains(q, ignoreCase = true) ||
-                spend.appName.contains(q, ignoreCase = true)
-            val matchesTime = spend.timestamp in (filterStart..filterEnd)
-
-            matchesPurpose && matchesQuery && matchesTime
-        }
-    }
+    // Filtering runs on Dispatchers.Default and only the search text is debounced (see
+    // rememberDebouncedFilter); the field stays bound to searchQuery, so typing is instant. Both
+    // tabs are filtered in the same pass, so switching tabs is a plain lookup: it never shows the
+    // other tab's rows for a frame while a background filter catches up.
+    val filtered = rememberDebouncedFilter(
+        query = searchQuery,
+        params = DuesFilterParams(allSpends, selectedTimeFilter, customDateRange),
+        compute = ::filterDues
+    )
+    val filteredSpends = if (selectedTab == 0) filtered.result.lent else filtered.result.borrowed
 
     val peopleCount = remember(filteredSpends) {
         calculatePeopleCount(filteredSpends)
@@ -224,7 +218,8 @@ fun LendBorrowScreen(
     val sections = rememberMonthSections(
         choices = monthChoices,
         newestKey = groupedSpends.firstOrNull()?.first?.let(::monthKey),
-        searching = searchQuery.isNotBlank()
+        // The *applied* query, so "searching" always agrees with the list on screen.
+        searching = filtered.query.isNotBlank()
     )
 
     if (spendToDelete != null) {
@@ -424,66 +419,37 @@ fun LendBorrowScreen(
                     }
                 }
             } else {
+                // No spacedBy here: a month's header and its rows are separate items now (so the
+                // header can stick), and the rows sit flush. The 16dp between the hero and each
+                // month is spelled out instead (the hero's trailing spacer, a gap item per month).
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    state = listState,
                     contentPadding = PaddingValues(bottom = 120.dp)
                 ) {
-                    // Summary Hero Balance Card
-                    item(key = "summary-hero-$selectedTab") {
-                        SummaryHeroCard(
-                            isLending = selectedTab == 0,
-                            totalAmount = filteredSpends.sumOf { it.amount },
-                            peopleCount = peopleCount
-                        )
-                    }
-
-                    groupedSpends.forEach { (monthHeader, spends) ->
-                        val monthSum = spends.sumOf { it.amount }
-                        val expanded = sections.isExpanded(monthKey(monthHeader))
-                        item(key = "group-$monthHeader-$selectedTab") {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                MonthHeader(
-                                    month = monthHeader,
-                                    total = monthSum,
-                                    expanded = expanded,
-                                    onToggle = { sections.toggle(monthKey(monthHeader)) }
-                                )
-
-                                if (expanded) {
-                                    // Flat seamless rows for items in this month (no outer background box)
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color.Transparent,
-                                        border = null,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column {
-                                            spends.forEachIndexed { index, spend ->
-                                                SwipeableLogCard(
-                                                    onEdit = { onEditSpend(spend) },
-                                                    onDelete = { spendToDelete = spend }
-                                                ) {
-                                                    DuesSpendCard(
-                                                        spend = spend,
-                                                        isLending = selectedTab == 0,
-                                                        onEdit = { onEditSpend(spend) }
-                                                    )
-                                                }
-                                                if (index < spends.size - 1) {
-                                                    HorizontalDivider(
-                                                        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                                        thickness = 1.dp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    // Summary Hero Balance Card (scrolls away; only the month headers stick)
+                    item(key = "summary-hero-$selectedTab", contentType = "summary") {
+                        Column {
+                            SummaryHeroCard(
+                                isLending = selectedTab == 0,
+                                totalAmount = filteredSpends.sumOf { it.amount },
+                                peopleCount = peopleCount
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
+
+                    duesMonthItems(
+                        groupedSpends = groupedSpends,
+                        selectedTab = selectedTab,
+                        keyPrefix = "group",
+                        gap = 16.dp,
+                        isExpanded = { sections.isExpanded(monthKey(it)) },
+                        onToggle = { sections.toggle(monthKey(it)) },
+                        highlightQuery = filtered.query,
+                        onEditSpend = onEditSpend,
+                        onDeleteSpend = { spendToDelete = it }
+                    )
                 }
             }
         } else {
@@ -511,54 +477,20 @@ fun LendBorrowScreen(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            state = listState,
                             contentPadding = PaddingValues(bottom = 120.dp)
                         ) {
-                            groupedSpends.forEach { (monthHeader, spends) ->
-                                val monthSum = spends.sumOf { it.amount }
-                                val expanded = sections.isExpanded(monthKey(monthHeader))
-                                item(key = "group-dual-$monthHeader-$selectedTab") {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        MonthHeader(
-                                            month = monthHeader,
-                                            total = monthSum,
-                                            expanded = expanded,
-                                            onToggle = { sections.toggle(monthKey(monthHeader)) }
-                                        )
-
-                                        if (expanded) {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = Color.Transparent,
-                                                border = null,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column {
-                                                    spends.forEachIndexed { index, spend ->
-                                                        SwipeableLogCard(
-                                                            onEdit = { onEditSpend(spend) },
-                                                            onDelete = { spendToDelete = spend }
-                                                        ) {
-                                                            DuesSpendCard(
-                                                                spend = spend,
-                                                                isLending = selectedTab == 0,
-                                                                onEdit = { onEditSpend(spend) }
-                                                            )
-                                                        }
-                                                        if (index < spends.size - 1) {
-                                                            HorizontalDivider(
-                                                                modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                                                thickness = 1.dp
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            duesMonthItems(
+                                groupedSpends = groupedSpends,
+                                selectedTab = selectedTab,
+                                keyPrefix = "group-dual",
+                                gap = 12.dp,
+                                isExpanded = { sections.isExpanded(monthKey(it)) },
+                                onToggle = { sections.toggle(monthKey(it)) },
+                                highlightQuery = filtered.query,
+                                onEditSpend = onEditSpend,
+                                onDeleteSpend = { spendToDelete = it }
+                            )
                         }
                     }
                 }
@@ -714,16 +646,76 @@ private fun SummaryHeroCard(
     }
 }
 
+/**
+ * One month of a Dues list: a sticky [MonthHeader] (pinned while its logs scroll under it, opaque in
+ * the screen's own background colour so it looks the same when not pinned), then its rows when the
+ * month is open. Each month after the first is preceded by a [gap] spacer, which replaces the
+ * LazyColumn's old `spacedBy` between month groups while the rows inside a month stay flush.
+ */
+private fun LazyListScope.duesMonthItems(
+    groupedSpends: List<Pair<String, List<Spend>>>,
+    selectedTab: Int,
+    keyPrefix: String,
+    gap: Dp,
+    isExpanded: (String) -> Boolean,
+    onToggle: (String) -> Unit,
+    highlightQuery: String,
+    onEditSpend: (Spend) -> Unit,
+    onDeleteSpend: (Spend) -> Unit
+) {
+    groupedSpends.forEachIndexed { index, (monthHeader, spends) ->
+        val monthSum = spends.sumOf { it.amount }
+        val expanded = isExpanded(monthHeader)
+        if (index > 0) {
+            item(key = "$keyPrefix-gap-$monthHeader-$selectedTab", contentType = "gap") {
+                Spacer(modifier = Modifier.height(gap))
+            }
+        }
+        stickyHeader(key = "$keyPrefix-$monthHeader-$selectedTab", contentType = "month") {
+            MonthHeader(
+                month = monthHeader,
+                total = monthSum,
+                expanded = expanded,
+                onToggle = { onToggle(monthHeader) },
+                modifier = Modifier.background(MaterialTheme.colorScheme.background)
+            )
+        }
+        if (expanded) {
+            items(spends, key = { "$keyPrefix-row-${it.uuid}" }, contentType = { "row" }) { spend ->
+                // Tap or swipe-to-edit grows this row into the edit screen (SharedSpendTransition).
+                val editThis = morphingEdit(spend.uuid) { onEditSpend(spend) }
+                SwipeableLogCard(
+                    onEdit = editThis,
+                    onDelete = { onDeleteSpend(spend) },
+                    // Same as History: added/removed logs slide the rest into place instead of jumping.
+                    modifier = Modifier.animateItem().spendRowMorph(spend.uuid)
+                ) {
+                    DuesSpendCard(
+                        spend = spend,
+                        isLending = selectedTab == 0,
+                        onEdit = editThis,
+                        highlightQuery = highlightQuery
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun DuesSpendCard(
     spend: Spend,
     isLending: Boolean,
     onEdit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // The search the list was filtered by; its matches are marked in the name and subtitle.
+    highlightQuery: String = ""
 ) {
     val (title, subtitle) = resolveTitleAndSubtitle(spend)
     val displayTitle by rememberTranslatedText(title)
     val displaySubtitle by rememberTranslatedText(subtitle)
+    val highlightedTitle = rememberSearchHighlight(displayTitle, highlightQuery)
+    val highlightedSubtitle = rememberSearchHighlight(displaySubtitle, highlightQuery)
     val amountFg = MaterialTheme.colorScheme.onSurface
 
     Row(
@@ -748,7 +740,7 @@ private fun DuesSpendCard(
 
             Column {
                 Text(
-                    text = displayTitle,
+                    text = highlightedTitle,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold
                     ),
@@ -759,7 +751,7 @@ private fun DuesSpendCard(
                 if (displaySubtitle.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = displaySubtitle,
+                        text = highlightedSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -862,6 +854,54 @@ private fun HistoryIconButton(count: Int, onClick: () -> Unit) {
     }
 }
 
+/** Everything Dues filters on except the search text, which is debounced separately. */
+@Immutable
+private data class DuesFilterParams(
+    val allSpends: List<Spend>,
+    val timeFilter: TimeFilter,
+    val customDateRange: Pair<Long, Long>?
+)
+
+/** Both tabs' filtered lists, computed in one pass. */
+@Immutable
+private class DuesLists(val lent: List<Spend>, val borrowed: List<Spend>)
+
+/**
+ * Pure; runs on Dispatchers.Default via rememberDebouncedFilter (and once synchronously on entry).
+ * Each list is exactly what the old per-tab filter produced for that tab (same predicates, same
+ * order); the tab's purpose check just moved from the predicate to the split.
+ */
+private fun filterDues(searchQuery: String, params: DuesFilterParams): DuesLists {
+    val q = searchQuery.trim()
+
+    val calendar = Calendar.getInstance()
+    val startOfToday = calendar.apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val (filterStart, filterEnd) = getTimeBounds(params.timeFilter, startOfToday, calendar, params.customDateRange)
+
+    val lent = ArrayList<Spend>()
+    val borrowed = ArrayList<Spend>()
+    for (spend in params.allSpends) {
+        val bucket = when (spend.purpose) {
+            "Lending" -> lent
+            "Borrowing" -> borrowed
+            else -> continue
+        }
+        val matchesQuery = q.isEmpty() ||
+            spend.notes.contains(q, ignoreCase = true) ||
+            spend.appName.contains(q, ignoreCase = true)
+        val matchesTime = spend.timestamp in (filterStart..filterEnd)
+
+        if (matchesQuery && matchesTime) bucket.add(spend)
+    }
+    return DuesLists(lent = lent, borrowed = borrowed)
+}
+
 private fun getTimeBounds(filter: TimeFilter, startOfToday: Long, calendar: Calendar, customRange: Pair<Long, Long>?): Pair<Long, Long> {
     return when (filter) {
         TimeFilter.DAY -> startOfToday to Long.MAX_VALUE
@@ -885,11 +925,16 @@ private fun getTimeBounds(filter: TimeFilter, startOfToday: Long, calendar: Cale
     }
 }
 
+/**
+ * Pill segmented control. Dues tints the second tab ("You borrowed") with the error container;
+ * the recycle-bin screens pass [accentSecondTab] = false for a neutral pair.
+ */
 @Composable
-private fun SegmentedTabs(
+internal fun SegmentedTabs(
     tabs: List<String>,
     selectedIndex: Int,
-    onSelect: (Int) -> Unit
+    onSelect: (Int) -> Unit,
+    accentSecondTab: Boolean = true
 ) {
     Surface(
         shape = CircleShape,
@@ -905,8 +950,9 @@ private fun SegmentedTabs(
         ) {
             tabs.forEachIndexed { index, title ->
                 val isSelected = index == selectedIndex
-                val activeBg = if (index == 0) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.errorContainer
-                val activeFg = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
+                val neutral = index == 0 || !accentSecondTab
+                val activeBg = if (neutral) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.errorContainer
+                val activeFg = if (neutral) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
                 val tabInteraction = remember { MutableInteractionSource() }
                 val tabScale = rememberPressScale(tabInteraction)
 

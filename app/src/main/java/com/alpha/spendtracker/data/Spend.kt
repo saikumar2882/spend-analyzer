@@ -4,11 +4,14 @@
 package com.alpha.spendtracker.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.google.firebase.firestore.IgnoreExtraProperties
 
 @IgnoreExtraProperties
-@Entity(tableName = "spends")
+// (userId, timestamp), not (userId, deleted, timestamp): it also serves the queries that don't
+// filter `deleted` (findMatchingSpend's day range, the *ForSync sort); tombstones are few.
+@Entity(tableName = "spends", indices = [Index(value = ["userId", "timestamp"])])
 data class Spend(
     @PrimaryKey val uuid: String = "",
     val userId: String = "anonymous",
@@ -32,7 +35,7 @@ data class Spend(
 )
 
 @IgnoreExtraProperties
-@Entity(tableName = "spend_history")
+@Entity(tableName = "spend_history", indices = [Index(value = ["userId", "historyType", "recordedAt"])])
 data class SpendHistory(
     @PrimaryKey val historyUuid: String = "",
     val spendUuid: String = "",

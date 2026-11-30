@@ -145,7 +145,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
@@ -169,6 +168,9 @@ import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalConfiguration
 import com.alpha.spendtracker.ui.components.SwipeableLogCard
+import com.alpha.spendtracker.ui.components.morphingEdit
+import com.alpha.spendtracker.ui.components.rememberSpendMorphListState
+import com.alpha.spendtracker.ui.components.spendRowMorph
 import java.text.SimpleDateFormat
 
 private const val ALL_CATEGORIES = "All"
@@ -270,11 +272,17 @@ fun HistoryScreen(
     // Opens the source note when a note-linked transaction (non-blank noteUuid) is tapped.
     onOpenNote: (String) -> Unit = {},
     onShowNotification: (String, NotificationType) -> Unit = { _, _ -> },
+    // Bumped by the caller when the History tab is tapped while already on History.
+    scrollToTopSignal: Int = 0,
 ) {
     val context = LocalContext.current
     val windowWidthClass = rememberWindowWidthSizeClass()
     val isCompact = windowWidthClass == WindowWidthSizeClass.COMPACT
     var selectedSpendForDetails by remember { mutableStateOf<Spend?>(null) }
+    // One state for both layouts' list: only one of them is ever composed. Comes back where it was after
+    // an edit that morphed from a row, so the row is there to shrink back into.
+    val listState = rememberSpendMorphListState()
+    ScrollToTopOnSignal(listState, scrollToTopSignal)
 
     var searchQuery by rememberSaveable(initialSearchQuery) { mutableStateOf(initialSearchQuery) }
     var isSearchActive by rememberSaveable { mutableStateOf(initialSearchQuery.isNotBlank()) }
@@ -324,88 +332,38 @@ fun HistoryScreen(
 
     val isAmountFilterActive = minRangeProgress > 0f || maxRangeProgress < 1f
 
-    val filteredHistory = remember(allSpends, searchQuery, selectedCategory, selectedTimeFilter, customDateRange, minAmountFilter, maxAmountFilter, isAmountFilterActive, selectedQuickFilter) {
-        val q = searchQuery.trim()
-        val calendar = Calendar.getInstance()
-        val startOfToday = calendar.apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+    // Filtering, the total and the month grouping run on Dispatchers.Default; only the search text
+    // is debounced (see rememberDebouncedFilter). The text field stays bound to searchQuery, so
+    // typing is instant; the list follows once typing pauses. Chips, time, amount and category
+    // changes apply without the delay, and the first frame is computed synchronously (no empty flash).
+    val filterParams = HistoryFilterParams(
+        allSpends = allSpends,
+        category = selectedCategory,
+        timeFilter = selectedTimeFilter,
+        customDateRange = customDateRange,
+        minAmount = minAmountFilter,
+        maxAmount = maxAmountFilter,
+        maxRangeProgress = maxRangeProgress,
+        isAmountFilterActive = isAmountFilterActive,
+        quickFilter = selectedQuickFilter
+    )
+    val filtered = rememberDebouncedFilter(searchQuery, filterParams, compute = ::computeHistoryList)
+    val filteredHistory = filtered.result.spends
 
-        val filterStartTime: Long
-        val filterEndTime: Long
+    // Total spend for the filter summary bar, computed with the list so it isn't redone on recomposition.
+    val filteredTotal = filtered.result.total
 
-        when (selectedTimeFilter) {
-            TimeFilter.DAY -> {
-                filterStartTime = startOfToday
-                filterEndTime = Long.MAX_VALUE
-            }
-            TimeFilter.WEEK -> {
-                calendar.timeInMillis = startOfToday
-                calendar[Calendar.DAY_OF_WEEK] = calendar.firstDayOfWeek
-                filterStartTime = calendar.timeInMillis
-                filterEndTime = Long.MAX_VALUE
-            }
-            TimeFilter.MONTH -> {
-                calendar.timeInMillis = startOfToday
-                calendar[Calendar.DAY_OF_MONTH] = 1
-                filterStartTime = calendar.timeInMillis
-                filterEndTime = Long.MAX_VALUE
-            }
-            TimeFilter.YEAR -> {
-                calendar.timeInMillis = startOfToday
-                calendar[Calendar.DAY_OF_YEAR] = 1
-                filterStartTime = calendar.timeInMillis
-                filterEndTime = Long.MAX_VALUE
-            }
-            TimeFilter.CUSTOM -> {
-                filterStartTime = customDateRange?.first ?: 0L
-                filterEndTime = customDateRange?.second ?: Long.MAX_VALUE
-            }
-            TimeFilter.ALL -> {
-                filterStartTime = 0L
-                filterEndTime = Long.MAX_VALUE
-            }
-        }
-
-        allSpends.filter { spend ->
-            val matchesQuery = q.isEmpty() ||
-                spend.appName.contains(q, ignoreCase = true) ||
-                spend.purpose.contains(q, ignoreCase = true) ||
-                spend.notes.contains(q, ignoreCase = true)
-            val matchesCategory = (selectedCategory == ALL_CATEGORIES) || (spend.category == selectedCategory)
-            val matchesTime = spend.timestamp in (filterStartTime..filterEndTime)
-            
-            // Only apply amount filtering if the user has moved the slider from its default (0..1)
-            val matchesAmountRange = if (isAmountFilterActive) {
-                val effectiveMax = if (maxRangeProgress >= 1f) Double.MAX_VALUE else maxAmountFilter.toDouble()
-                spend.amount >= minAmountFilter && spend.amount <= effectiveMax
-            } else true
-
-            val matchesQuickFilter = spend.matchesQuickFilter(selectedQuickFilter)
-
-            matchesQuery && matchesCategory && matchesTime && matchesAmountRange && matchesQuickFilter
-        }
-    }
-
-    // Total spend for the filter summary bar, hoisted so it isn't recomputed on every recomposition.
-    val filteredTotal = remember(filteredHistory) { filteredHistory.sumOf { it.amount } }
-
-    // Group spends by month and pre-compute each month's sum once, outside the LazyColumn content
-    // lambda. Doing this inside the lambda re-ran the grouping + per-group sumOf on every recomposition.
-    val groupedHistory = remember(filteredHistory) {
-        filteredHistory.groupBy { formatMonth(it.timestamp) }
-            .map { (monthHeader, spends) -> MonthGroup(monthHeader, spends, spends.sumOf { it.amount }) }
-    }
+    // Spends grouped by month with each month's sum, computed with the list (off the main thread),
+    // never inside the LazyColumn content lambda, which re-ran it on every recomposition.
+    val groupedHistory = filtered.result.groups
 
     // Months are collapsed behind their header. A month the user opened or closed stays that way;
     // otherwise only the newest is open, and every month is open while searching (see MonthSections).
+    // "Searching" follows the *applied* query, so it always agrees with the list on screen.
     val sections = rememberMonthSections(
         choices = monthChoices,
         newestKey = groupedHistory.firstOrNull()?.monthHeader,
-        searching = searchQuery.isNotBlank()
+        searching = filtered.query.isNotBlank()
     )
 
     androidx.compose.runtime.LaunchedEffect(filteredHistory, isCompact) {
@@ -897,6 +855,7 @@ fun HistoryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
+                        state = listState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 120.dp)
                     ) {
@@ -904,25 +863,32 @@ fun HistoryScreen(
                             val monthHeader = group.monthHeader
                             val spends = group.spends
                             val expanded = sections.isExpanded(monthHeader)
-                            item(key = "header-$monthHeader") {
+                            // Sticky: the month stays pinned while its logs scroll under it. Opaque in
+                            // the screen's own colour so rows don't show through, and it looks the same
+                            // when not pinned.
+                            stickyHeader(key = "header-$monthHeader", contentType = "header") {
                                 MonthHeader(
                                     month = monthHeader,
                                     total = group.total,
                                     expanded = expanded,
-                                    onToggle = { sections.toggle(monthHeader) }
+                                    onToggle = { sections.toggle(monthHeader) },
+                                    modifier = Modifier.background(MaterialTheme.colorScheme.background)
                                 )
                             }
                             if (expanded) {
-                                items(spends, key = { it.uuid }) { spend ->
+                                items(spends, key = { it.uuid }, contentType = { "row" }) { spend ->
+                                    // Swipe-to-edit grows this row into the edit screen (SharedSpendTransition).
+                                    val editThis = morphingEdit(spend.uuid) { onEditSpend(spend) }
                                     SwipeableLogCard(
-                                        onEdit = { onEditSpend(spend) },
+                                        onEdit = editThis,
                                         onDelete = { spendToDelete = spend },
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem().spendRowMorph(spend.uuid)
                                     ) {
                                         HistorySpendCard(
                                             spend = spend,
-                                            onEdit = { onEditSpend(spend) },
+                                            onEdit = editThis,
                                             onDelete = { spendToDelete = spend },
+                                            highlightQuery = filtered.query,
                                             onClick = {
                                                 selectedSpendForDetails = spend
                                                 if (spend.noteUuid.isNotBlank()) {
@@ -971,6 +937,7 @@ fun HistoryScreen(
                         } else {
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
+                                state = listState,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 120.dp)
                             ) {
@@ -978,27 +945,30 @@ fun HistoryScreen(
                                     val monthHeader = group.monthHeader
                                     val spends = group.spends
                                     val expanded = sections.isExpanded(monthHeader)
-                                    item(key = "header-$monthHeader") {
+                                    stickyHeader(key = "header-$monthHeader", contentType = "header") {
                                         MonthHeader(
                                             month = monthHeader,
                                             total = group.total,
                                             expanded = expanded,
-                                            onToggle = { sections.toggle(monthHeader) }
+                                            onToggle = { sections.toggle(monthHeader) },
+                                            modifier = Modifier.background(MaterialTheme.colorScheme.background)
                                         )
                                     }
                                     if (expanded) {
-                                        items(spends, key = { it.uuid }) { spend ->
+                                        items(spends, key = { it.uuid }, contentType = { "row" }) { spend ->
                                             val isSelected = selectedSpendForDetails?.uuid == spend.uuid
+                                            val editThis = morphingEdit(spend.uuid) { onEditSpend(spend) }
                                             SwipeableLogCard(
-                                                onEdit = { onEditSpend(spend) },
+                                                onEdit = editThis,
                                                 onDelete = { spendToDelete = spend },
-                                                modifier = Modifier.animateItem()
+                                                modifier = Modifier.animateItem().spendRowMorph(spend.uuid)
                                             ) {
                                                 HistorySpendCard(
                                                     spend = spend,
-                                                    onEdit = { onEditSpend(spend) },
+                                                    onEdit = editThis,
                                                     onDelete = { spendToDelete = spend },
                                                     selected = isSelected,
+                                                    highlightQuery = filtered.query,
                                                     onClick = {
                                                         selectedSpendForDetails = spend
                                                         if (spend.noteUuid.isNotBlank()) {
@@ -1526,6 +1496,116 @@ private data class MonthGroup(
     val spends: List<Spend>,
     val total: Double
 )
+
+/**
+ * Everything History filters on except the search text, which is debounced separately. A data
+ * class so an unchanged set of inputs compares equal and is not filtered again.
+ */
+@Immutable
+private data class HistoryFilterParams(
+    val allSpends: List<Spend>,
+    val category: String,
+    val timeFilter: TimeFilter,
+    val customDateRange: Pair<Long, Long>?,
+    val minAmount: Float,
+    val maxAmount: Float,
+    val maxRangeProgress: Float,
+    val isAmountFilterActive: Boolean,
+    val quickFilter: QuickFilter
+)
+
+/** The filtered list plus what is derived from it, all computed off the main thread together. */
+@Immutable
+private class HistoryList(
+    val spends: List<Spend>,
+    val total: Double,
+    val groups: List<MonthGroup>
+)
+
+/** Pure; runs on Dispatchers.Default via rememberDebouncedFilter (and once synchronously on entry). */
+private fun computeHistoryList(searchQuery: String, params: HistoryFilterParams): HistoryList {
+    val spends = filterHistory(searchQuery, params)
+    val groups = spends.groupBy { formatMonth(it.timestamp) }
+        .map { (monthHeader, monthSpends) -> MonthGroup(monthHeader, monthSpends, monthSpends.sumOf { it.amount }) }
+    return HistoryList(spends = spends, total = spends.sumOf { it.amount }, groups = groups)
+}
+
+/** The History filter. Same logic as the old in-composition `remember` block, moved out unchanged. */
+private fun filterHistory(searchQuery: String, params: HistoryFilterParams): List<Spend> {
+    val allSpends = params.allSpends
+    val selectedCategory = params.category
+    val selectedTimeFilter = params.timeFilter
+    val customDateRange = params.customDateRange
+    val minAmountFilter = params.minAmount
+    val maxAmountFilter = params.maxAmount
+    val maxRangeProgress = params.maxRangeProgress
+    val isAmountFilterActive = params.isAmountFilterActive
+    val selectedQuickFilter = params.quickFilter
+
+    val q = searchQuery.trim()
+    val calendar = Calendar.getInstance()
+    val startOfToday = calendar.apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val filterStartTime: Long
+    val filterEndTime: Long
+
+    when (selectedTimeFilter) {
+        TimeFilter.DAY -> {
+            filterStartTime = startOfToday
+            filterEndTime = Long.MAX_VALUE
+        }
+        TimeFilter.WEEK -> {
+            calendar.timeInMillis = startOfToday
+            calendar[Calendar.DAY_OF_WEEK] = calendar.firstDayOfWeek
+            filterStartTime = calendar.timeInMillis
+            filterEndTime = Long.MAX_VALUE
+        }
+        TimeFilter.MONTH -> {
+            calendar.timeInMillis = startOfToday
+            calendar[Calendar.DAY_OF_MONTH] = 1
+            filterStartTime = calendar.timeInMillis
+            filterEndTime = Long.MAX_VALUE
+        }
+        TimeFilter.YEAR -> {
+            calendar.timeInMillis = startOfToday
+            calendar[Calendar.DAY_OF_YEAR] = 1
+            filterStartTime = calendar.timeInMillis
+            filterEndTime = Long.MAX_VALUE
+        }
+        TimeFilter.CUSTOM -> {
+            filterStartTime = customDateRange?.first ?: 0L
+            filterEndTime = customDateRange?.second ?: Long.MAX_VALUE
+        }
+        TimeFilter.ALL -> {
+            filterStartTime = 0L
+            filterEndTime = Long.MAX_VALUE
+        }
+    }
+
+    return allSpends.filter { spend ->
+        val matchesQuery = q.isEmpty() ||
+            spend.appName.contains(q, ignoreCase = true) ||
+            spend.purpose.contains(q, ignoreCase = true) ||
+            spend.notes.contains(q, ignoreCase = true)
+        val matchesCategory = (selectedCategory == ALL_CATEGORIES) || (spend.category == selectedCategory)
+        val matchesTime = spend.timestamp in (filterStartTime..filterEndTime)
+
+        // Only apply amount filtering if the user has moved the slider from its default (0..1)
+        val matchesAmountRange = if (isAmountFilterActive) {
+            val effectiveMax = if (maxRangeProgress >= 1f) Double.MAX_VALUE else maxAmountFilter.toDouble()
+            spend.amount >= minAmountFilter && spend.amount <= effectiveMax
+        } else true
+
+        val matchesQuickFilter = spend.matchesQuickFilter(selectedQuickFilter)
+
+        matchesQuery && matchesCategory && matchesTime && matchesAmountRange && matchesQuickFilter
+    }
+}
 
 @Composable
 private fun ExportTable(

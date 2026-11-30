@@ -210,7 +210,11 @@ fun AiHistoryAssistantSheet(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(visibleMessages) { message ->
+                        items(
+                            visibleMessages,
+                            key = { it.uuid },
+                            contentType = { if (it.fromUser) "userBubble" else "aiBubble" }
+                        ) { message ->
                             ChatBubble(
                                 message = message,
                                 onCopy = {
@@ -221,7 +225,7 @@ fun AiHistoryAssistantSheet(
                             )
                         }
                         
-                        item {
+                        item(contentType = "status") {
                             AiStatusIndicator(status)
                         }
                     }
@@ -237,7 +241,7 @@ fun AiHistoryAssistantSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
-                    items(suggestions, key = { it.question }) { suggestion ->
+                    items(suggestions, key = { it.question }, contentType = { "suggestionChip" }) { suggestion ->
                         val interactionSource = remember { MutableInteractionSource() }
                         val scale = rememberPressScale(interactionSource)
                         Surface(

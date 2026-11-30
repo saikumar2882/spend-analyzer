@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -124,6 +125,10 @@ class DuesMonthsScreenTest {
         rule.onNodeWithText("Anil").assertDoesNotExist()
         // Matches both months' logs (by payment app), so the old month can only be open because of the search.
         rule.onNode(hasSetTextAction()).performTextInput("Google")
+        // The query is debounced and filtered off the main thread, so the result lands a little later.
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithText("Anil").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithText("Rahul").assertExists()
         rule.onNodeWithText("Anil").assertExists()
     }

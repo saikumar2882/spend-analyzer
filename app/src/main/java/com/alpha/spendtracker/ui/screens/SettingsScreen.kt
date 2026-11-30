@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -67,6 +68,8 @@ import com.alpha.spendtracker.ui.components.formatCurrencyRounded
 import com.alpha.spendtracker.ui.icons.AppIcons
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.ThemePreference
+import com.alpha.spendtracker.ui.theme.label
+import androidx.compose.material.icons.outlined.Palette
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 
@@ -85,6 +88,7 @@ fun SettingsScreen(
     onRecurringBillsClick: () -> Unit,
     onNotesClick: () -> Unit,
     onWrappedClick: () -> Unit,
+    onWeeklyWrappedClick: () -> Unit,
     onShareApp: () -> Unit,
     onLogout: () -> Unit,
     onUpdateMonthlyBudget: (Double) -> Unit = {},
@@ -102,7 +106,6 @@ fun SettingsScreen(
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var showCustomPresetsSheet by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
 
     val currentLocales = AppCompatDelegate.getApplicationLocales()
     val currentLangTag = if (!currentLocales.isEmpty) currentLocales[0]?.language.orEmpty() else ""
@@ -323,7 +326,6 @@ fun SettingsScreen(
                                         LocaleListCompat.forLanguageTags(code)
                                     }
                                     AppCompatDelegate.setApplicationLocales(localeList)
-                                    (context as? Activity)?.recreate()
                                 }
                                 .padding(vertical = 12.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -484,14 +486,10 @@ fun SettingsScreen(
                                 ThemePreference.LIGHT -> AppIcons.ThemeLight
                                 ThemePreference.DARK -> AppIcons.ThemeDark
                                 ThemePreference.OLED -> AppIcons.ThemeDark
+                                ThemePreference.WALLPAPER -> Icons.Outlined.Palette
                             },
                             title = stringResource(R.string.theme_title),
-                            subtitle = when (themePreference) {
-                                ThemePreference.SYSTEM -> "System Default (Material You dynamic color)"
-                                ThemePreference.LIGHT -> stringResource(R.string.theme_light)
-                                ThemePreference.DARK -> stringResource(R.string.theme_dark)
-                                ThemePreference.OLED -> "OLED Pitch-Black Mode"
-                            },
+                            subtitle = themePreference.label(),
                             onClick = onCycleTheme
                         )
                         SettingsDivider()
@@ -540,6 +538,13 @@ fun SettingsScreen(
                             title = stringResource(R.string.wrapped_settings_title),
                             subtitle = stringResource(R.string.wrapped_settings_subtitle),
                             onClick = onWrappedClick
+                        )
+                        SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Rounded.ViewWeek,
+                            title = stringResource(R.string.weekly_wrapped_settings_title),
+                            subtitle = stringResource(R.string.weekly_wrapped_settings_subtitle),
+                            onClick = onWeeklyWrappedClick
                         )
                         SettingsDivider()
                         SettingsRow(

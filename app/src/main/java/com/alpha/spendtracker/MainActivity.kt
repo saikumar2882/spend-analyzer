@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import com.alpha.spendtracker.R
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +23,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -100,16 +105,21 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.fragment.app.FragmentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alpha.spendtracker.data.AiResultIntent
 import com.alpha.spendtracker.data.AiTransactionProcessor
 import com.alpha.spendtracker.data.AiTransactionResponse
+import com.alpha.spendtracker.data.ChatMessage
 import com.alpha.spendtracker.data.SyncStatus
 import com.alpha.spendtracker.data.userMessageOrGeneric
 import com.alpha.spendtracker.data.Spend
 import com.alpha.spendtracker.ui.components.CompactNavBar
+import com.alpha.spendtracker.ui.components.SpendEditMorphProvider
+import com.alpha.spendtracker.ui.components.rememberSpendEditMorphState
+import com.alpha.spendtracker.ui.components.spendEditorMorph
+import com.alpha.spendtracker.ui.components.spendMorphContentTransform
 import com.alpha.spendtracker.ui.components.NavBarItem
 import com.alpha.spendtracker.ui.components.AiConfirmationScreen
 import com.alpha.spendtracker.ui.components.AiBatchConfirmationScreen
@@ -117,7 +127,7 @@ import com.alpha.spendtracker.ui.components.toDraft
 import com.alpha.spendtracker.ui.components.AiInputBottomSheet
 import com.alpha.spendtracker.ui.components.VoiceInputOverlay
 import com.alpha.spendtracker.util.VoiceInputHelper
-import com.alpha.spendtracker.ui.components.AppNotification
+import com.alpha.spendtracker.ui.components.AppNotificationHost
 import com.alpha.spendtracker.ui.components.BannerNotification
 import com.alpha.spendtracker.ui.components.NotificationAction
 import com.alpha.spendtracker.ui.components.BillTrackingBottomSheet
@@ -163,15 +173,14 @@ import com.alpha.spendtracker.ui.theme.WindowWidthSizeClass
 import com.alpha.spendtracker.ui.theme.rememberWindowWidthSizeClass
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-
-/** How long an undo-bearing banner ("Deleted · Undo", "Saved · Undo") stays up. */
-private const val UNDO_WINDOW_MS = 5000L
 
 enum class ActiveView { DASHBOARD, LEND_BORROW, HISTORY, HISTORY_TRASH, ADD_SPEND, LEND_BORROW_HISTORY, RECURRING_BILLS, NOTES, NOTES_HISTORY, SETTINGS }
 
 @AndroidEntryPoint
-class MainActivity : FragmentActivity() {
+class MainActivity : AppCompatActivity() {
     private val spendViewModel: SpendViewModel by viewModels()
     private lateinit var appUpdateManager: AppUpdateManager
     private val MY_UPDATE_REQUEST_CODE = 1001
@@ -472,12 +481,10 @@ fun MainContainer(
         }
     }
 
-    LaunchedEffect(currentNotification) {
-        if (currentNotification != null) {
-            // Undo-bearing banners stay longer so the action is actually reachable.
-            delay(if (currentNotification?.action != null) UNDO_WINDOW_MS else 3000L)
-            currentNotification = null
-        }
+    // Auto-dismiss (3s, or 5s with Undo) and swipe/tap dismissal live in AppNotificationHost.
+    // Only clear the banner that asked to go, so a late dismissal never clears a newer one.
+    fun dismissNotification(n: BannerNotification) {
+        if (currentNotification === n) currentNotification = null
     }
 
     DisposableEffect(Unit) {
@@ -573,16 +580,11 @@ LaunchedEffect(Unit) {
             // early, before the main content's notification banner is composed,
             // so without this, the auth screens' messages (validation errors,
             // "email sent", etc.) would be set but never displayed.
-            AnimatedVisibility(
-                visible = currentNotification != null,
-                enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            AppNotificationHost(
+                notification = currentNotification,
+                onDismiss = ::dismissNotification,
                 modifier = Modifier.align(Alignment.TopCenter)
-            ) {
-                currentNotification?.let { (msg, type) ->
-                    AppNotification(message = msg, type = type)
-                }
-            }
+            )
         }
         return
     }
@@ -619,10 +621,14 @@ LaunchedEffect(Unit) {
     val duesMonthChoices = rememberMonthChoices()
     val historyCalendarState = rememberHistoryCalendarState()
     var editingSpend by remember { mutableStateOf<Spend?>(null) }
+    // Which log row (if any) grows into the edit screen and shrinks back (SharedSpendTransition.kt).
+    // Every path that opens ADD_SPEND reports to it via onEditorOpened.
+    val spendMorph = rememberSpendEditMorphState()
     var prefilledBillSpend by remember { mutableStateOf<NewSpend?>(null) }
     var showBillTrackingSheet by remember { mutableStateOf(false) }
     // `yyyy-MM` of the month the Wrapped sheet shows; null while it is closed.
     var wrappedMonthKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var weeklyRecapWeekKey by rememberSaveable { mutableStateOf<String?>(null) }
     // Set when a note-linked transaction is tapped in History; NotesScreen consumes it to
     // auto-open that note, then clears it.
     var pendingNoteUuid by rememberSaveable { mutableStateOf<String?>(null) }
@@ -657,6 +663,20 @@ LaunchedEffect(Unit) {
             activeView = backStack.last()
         }
     }
+    // Bumped when the History/Dues tab is tapped while already on that screen: it scrolls to the top.
+    var historyScrollToTop by remember { mutableIntStateOf(0) }
+    var duesScrollToTop by remember { mutableIntStateOf(0) }
+    val onDuesTab: () -> Unit = {
+        if (activeView == ActiveView.LEND_BORROW) duesScrollToTop++
+        goToMajor(ActiveView.LEND_BORROW)
+    }
+    val onHistoryTab: () -> Unit = {
+        if (activeView == ActiveView.HISTORY) historyScrollToTop++
+        historySearchQuery = ""
+        historyCategoryFilter = "All"
+        historyTimeFilter = TimeFilter.ALL
+        goToMajor(ActiveView.HISTORY)
+    }
 
     val allSpends by viewModel.allSpendsFlow.collectAsStateWithLifecycle()
 
@@ -667,13 +687,17 @@ LaunchedEffect(Unit) {
     val recapPreferences = remember { RecapPreferences(context) }
     val wrappedSeen by recapPreferences.wrappedSeen.collectAsStateWithLifecycle(initialValue = null)
     val signedInUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
-    val wrappedBanner = remember(allSpends, wrappedSeen, signedInUid) {
-        val seen = wrappedSeen ?: return@remember null
-        val now = System.currentTimeMillis()
-        val (year, month) = SpendRecap.bannerWrappedMonth(now) ?: return@remember null
-        if (seen == "$signedInUid:${SpendRecap.monthKey(year, month)}") return@remember null
-        val wrapped = SpendRecap.monthly(allSpends, year, month, now)
-        if (wrapped.isEmpty) null else WrappedBannerInfo(year, month, wrapped.total)
+    // derivedStateOf rather than remember(allSpends, …): the state is then read where the banner is
+    // used (the Dashboard branch), so a new spend does not recompose all of MainContainer.
+    val wrappedBanner by remember(signedInUid) {
+        derivedStateOf<WrappedBannerInfo?> {
+            val seen = wrappedSeen ?: return@derivedStateOf null
+            val now = System.currentTimeMillis()
+            val (year, month) = SpendRecap.bannerWrappedMonth(now) ?: return@derivedStateOf null
+            if (seen == "$signedInUid:${SpendRecap.monthKey(year, month)}") return@derivedStateOf null
+            val wrapped = SpendRecap.monthly(allSpends, year, month, now)
+            if (wrapped.isEmpty) null else WrappedBannerInfo(year, month, wrapped.total)
+        }
     }
     // Only the card's own month is ever recorded: opening another month's Wrapped from Settings
     // must not count as having seen the one the card is offering.
@@ -685,38 +709,46 @@ LaunchedEffect(Unit) {
         }
     }
 
-    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
-    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    // Flows that are collected here but only *read* inside one screen's branch are deliberately
+    // left at this level: each `by` delegate is read where it is used (a nested composable
+    // lambda), so it does not recompose MainContainer, and collecting it here keeps it warm.
+    //  - uiState / currentMonthSpent: the Dashboard branch is not composed while the start-up
+    //    skeleton shows, so collecting them there would subscribe for the first time when the
+    //    skeleton ends and flash an empty SpendingAnalytics() / 0.0 budget.
+    //  - deletedHistory / updatedHistory: Dues shows their count on its history button, which
+    //    would flash 0 on its first visit.
+    // Flows read by only one screen and with no such flash are collected in that branch below
+    // (selectedFilter, customDateRange, recurringBills, the note recycle bin).
     val analyticsState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentMonthSpent by viewModel.currentMonthSpent.collectAsStateWithLifecycle()
-    val currentFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
-    val customDateRange by viewModel.customDateRange.collectAsStateWithLifecycle()
     val aiResult by viewModel.aiResult.collectAsStateWithLifecycle()
-    val chatHistory by viewModel.chatHistory.collectAsStateWithLifecycle()
-    val chatClearedAt by viewModel.chatClearedAt.collectAsStateWithLifecycle()
-    val historyStatus by viewModel.historyStatus.collectAsStateWithLifecycle()
-    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    // Kept warm here (not inside the assistant sheet): on a first open the sheet would show an
+    // empty chat, and chatClearedAt's initial 0 would briefly show cleared messages. Read only
+    // inside AiHistoryAssistantHost, so a new message does not recompose MainContainer.
+    val chatHistoryState = viewModel.chatHistory.collectAsStateWithLifecycle()
+    val chatClearedAtState = viewModel.chatClearedAt.collectAsStateWithLifecycle()
     val deletedHistory by viewModel.deletedHistory.collectAsStateWithLifecycle()
     val updatedHistory by viewModel.updatedHistory.collectAsStateWithLifecycle()
 
-    // Memoize derived spend lists so they aren't reallocated on every recomposition of
-    // MainContainer. Reallocating would hand a new list instance to DashboardScreen/HistoryScreen
-    // each frame, defeating Compose's skipping.
-    val nonLendBorrowSpends = remember(allSpends) {
-        allSpends.filter { it.purpose != "Lending" && it.purpose != "Borrowing" }
+    // Derived spend lists. derivedStateOf (instead of remember(allSpends) { … }) memoizes them
+    // just the same — no new list instance per recomposition, so screens can still skip — but the
+    // state is read in the branch that uses it rather than here, so a spend change does not
+    // recompose all of MainContainer.
+    val nonLendBorrowSpends by remember {
+        derivedStateOf { allSpends.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } }
     }
-    val recentSpends = remember(nonLendBorrowSpends) {
-        nonLendBorrowSpends.take(5)
+    val recentSpends by remember {
+        derivedStateOf { nonLendBorrowSpends.take(5) }
     }
 
     // Split trash/update history so the lend/borrow screen and the main-history trash each
     // show only their own records (SpendHistory carries the purpose used for lend/borrow).
     // Whether the assistant has any Lending/Borrowing to be asked about (it hides those suggestions otherwise).
-    val hasDues = remember(allSpends) { allSpends.any { it.purpose == "Lending" || it.purpose == "Borrowing" } }
-    val lendBorrowDeleted = remember(deletedHistory) { deletedHistory.filter { it.purpose == "Lending" || it.purpose == "Borrowing" } }
-    val lendBorrowUpdated = remember(updatedHistory) { updatedHistory.filter { it.purpose == "Lending" || it.purpose == "Borrowing" } }
-    val regularDeleted = remember(deletedHistory) { deletedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } }
-    val regularUpdated = remember(updatedHistory) { updatedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } }
+    val hasDues by remember { derivedStateOf { allSpends.any { it.purpose == "Lending" || it.purpose == "Borrowing" } } }
+    val lendBorrowDeleted by remember { derivedStateOf { deletedHistory.filter { it.purpose == "Lending" || it.purpose == "Borrowing" } } }
+    val lendBorrowUpdated by remember { derivedStateOf { updatedHistory.filter { it.purpose == "Lending" || it.purpose == "Borrowing" } } }
+    val regularDeleted by remember { derivedStateOf { deletedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } } }
+    val regularUpdated by remember { derivedStateOf { updatedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } } }
 
     val isBiometricAuthenticated by viewModel.isBiometricAuthenticated.collectAsStateWithLifecycle()
     val needsBiometric = aiPrefs.isBiometricEnabled
@@ -758,14 +790,15 @@ LaunchedEffect(Unit) {
     val aiHistorySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val billTrackingSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val isAiProcessing by viewModel.isAiProcessing.collectAsStateWithLifecycle()
-
-    val recurringBills by viewModel.recurringBills.collectAsStateWithLifecycle()
+    // Kept here although only the Dashboard reads it: it is the subscriber that keeps
+    // viewModel.recurringBills warm, whose .value the ViewModel snapshots (askAiAboutHistory,
+    // resetMatchingBillNotificationIfAny), and it would otherwise flash in after the skeleton.
     val upcomingBills by viewModel.upcomingBills.collectAsStateWithLifecycle()
+    // Kept here although only the Notes branch reads them: askAiAboutHistory and
+    // logNoteAsTransaction snapshot notes.value / noteEntries.value, which go stale (or stay
+    // empty) when nothing subscribes to them.
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val noteEntries by viewModel.noteEntries.collectAsStateWithLifecycle()
-    val noteDeletedHistory by viewModel.noteDeletedHistory.collectAsStateWithLifecycle()
-    val noteUpdatedHistory by viewModel.noteUpdatedHistory.collectAsStateWithLifecycle()
 
     LaunchedEffect(intent) {
         if (intent?.hasExtra("BILL_UUID") == true) {
@@ -794,6 +827,9 @@ LaunchedEffect(Unit) {
         } else if (intent?.hasExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WRAPPED_MONTH) == true) {
             wrappedMonthKey = intent.getStringExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WRAPPED_MONTH)
             intent.removeExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WRAPPED_MONTH)
+        } else if (intent?.hasExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WEEKLY_RECAP_WEEK) == true) {
+            weeklyRecapWeekKey = intent.getStringExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WEEKLY_RECAP_WEEK)
+            intent.removeExtra(com.alpha.spendtracker.worker.RecapWorker.EXTRA_WEEKLY_RECAP_WEEK)
         } else if (intent != null && AiResultIntent.isPresent(intent)) {
             // Parsed by the widget's overlay before the app was opened — go straight to
             // confirmation. The sheet stays gated behind the app lock below.
@@ -812,6 +848,7 @@ LaunchedEffect(Unit) {
             // wherever the app already was (Dashboard on a cold start).
             editingSpend = null
             prefilledBillSpend = null
+            spendMorph.onEditorOpened(null, activeView)
             returnTo = when (activeView) {
                 ActiveView.ADD_SPEND -> returnTo
                 // Detail screens aren't a place to come back to after saving.
@@ -845,7 +882,8 @@ LaunchedEffect(Unit) {
 
     // Handlers for closing sheets with safety
     val dismissAiInput: () -> Unit = {
-        if (isAiProcessing) {
+        // Read at the moment of dismissal; nothing in composition needs this value.
+        if (viewModel.isAiProcessing.value) {
             showDiscardDialog = true
             discardCallback = {
                 showDiscardDialog = false
@@ -941,13 +979,45 @@ LaunchedEffect(Unit) {
         }
     }
 
-    BackHandler(enabled = activeView == ActiveView.ADD_SPEND || backStack.size > 1) {
+    val performBack: () -> Unit = {
         if (activeView == ActiveView.ADD_SPEND) {
             editingSpend = null
             prefilledBillSpend = null
             activeView = returnTo
         } else {
             goBackMajor()
+        }
+    }
+    // Drives the screen-switch AnimatedContent. Seekable so the back gesture can scrub it: while the
+    // finger moves, the screen back leads to slides in behind the current one (predictive back).
+    val screenTransitionState = remember { SeekableTransitionState(activeView) }
+    val screenTransition = rememberTransition(screenTransitionState, label = "screen-switch")
+    LaunchedEffect(activeView) { screenTransitionState.animateTo(activeView) }
+    LaunchedEffect(screenTransition.currentState) {
+        spendMorph.onScreenSettled(onEditor = screenTransition.currentState == ActiveView.ADD_SPEND)
+    }
+    // The screen back will land on. Detail screens other than ADD_SPEND are not on the back stack and
+    // handle back themselves (their handlers register later and win), so there is nothing to preview.
+    val backPreviewTarget: ActiveView? = when {
+        activeView == ActiveView.ADD_SPEND -> returnTo
+        backStack.size > 1 && backStack.last() == activeView -> backStack[backStack.lastIndex - 1]
+        else -> null
+    }
+    val backGestureScope = rememberCoroutineScope()
+    PredictiveBackHandler(enabled = activeView == ActiveView.ADD_SPEND || backStack.size > 1) { progress ->
+        // No preview while the previous switch is still animating (the target may still be on screen).
+        val target = backPreviewTarget?.takeIf {
+            it != screenTransitionState.currentState && screenTransitionState.currentState == activeView
+        }
+        try {
+            progress.collect { event ->
+                if (target != null) screenTransitionState.seekTo(event.progress, target)
+            }
+            performBack()
+        } catch (e: CancellationException) {
+            // Gesture abandoned: slide the current screen back into place.
+            backGestureScope.launch { screenTransitionState.animateTo(activeView) }
+            throw e
         }
     }
 
@@ -991,18 +1061,13 @@ LaunchedEffect(Unit) {
                 )
                 NavigationRailItem(
                     selected = activeView == ActiveView.LEND_BORROW,
-                    onClick = { goToMajor(ActiveView.LEND_BORROW) },
+                    onClick = onDuesTab,
                     icon = { Icon(Icons.Outlined.Handshake, contentDescription = stringResource(R.string.lend_borrow_tab)) },
                     label = { Text(stringResource(R.string.lend_borrow_tab)) }
                 )
                 NavigationRailItem(
                     selected = activeView == ActiveView.HISTORY,
-                    onClick = {
-                        historySearchQuery = ""
-                        historyCategoryFilter = "All"
-                        historyTimeFilter = TimeFilter.ALL
-                        goToMajor(ActiveView.HISTORY)
-                    },
+                    onClick = onHistoryTab,
                     icon = { Icon(AppIcons.History, contentDescription = stringResource(R.string.history_tab)) },
                     label = { Text(stringResource(R.string.history_tab)) }
                 )
@@ -1032,18 +1097,13 @@ LaunchedEffect(Unit) {
                                 icon = Icons.Outlined.Handshake,
                                 label = stringResource(R.string.lend_borrow_tab),
                                 selected = activeView == ActiveView.LEND_BORROW,
-                                onClick = { goToMajor(ActiveView.LEND_BORROW) }
+                                onClick = onDuesTab
                             ),
                             NavBarItem(
                                 icon = AppIcons.History,
                                 label = stringResource(R.string.history_tab),
                                 selected = activeView == ActiveView.HISTORY,
-                                onClick = {
-                                    historySearchQuery = ""
-                                    historyCategoryFilter = "All"
-                                    historyTimeFilter = TimeFilter.ALL
-                                    goToMajor(ActiveView.HISTORY)
-                                }
+                                onClick = onHistoryTab
                             ),
                             NavBarItem(
                                 icon = Icons.Outlined.Settings,
@@ -1194,6 +1254,7 @@ LaunchedEffect(Unit) {
                                     onClick = {
                                         showFabMenu = false
                                         editingSpend = null
+                                        spendMorph.onEditorOpened(null, activeView)
                                         returnTo = activeView
                                         activeView = ActiveView.ADD_SPEND
                                     },
@@ -1316,6 +1377,10 @@ LaunchedEffect(Unit) {
                     .padding(bottom = innerPadding.calculateBottomPadding())
                     .nestedScroll(fabScrollConnection)
             ) {
+                // Collected where they are read (this lambda is always composed while signed in).
+                val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+                val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+
                 val canPullToRefresh = !showAiHistoryAssistant &&
                     !showAiInput &&
                     !showVoiceInput &&
@@ -1335,9 +1400,16 @@ LaunchedEffect(Unit) {
                     if (isLoading && canPullToRefresh) {
                         com.alpha.spendtracker.ui.components.DashboardSkeleton()
                     } else {
-                        AnimatedContent(
-                            targetState = activeView,
+                        // Hosts the edit morph: a log row grows into ADD_SPEND and shrinks back. Its bounds
+                        // animation runs on screenTransition, so predictive back scrubs it too.
+                        SharedTransitionLayout {
+                        val sharedScope = this
+                        screenTransition.AnimatedContent(
                     transitionSpec = {
+                        if (spendMorph.morphsBetween(initialState, targetState, ActiveView.ADD_SPEND)) {
+                            // The row-to-editor pair: a cross-fade, so a slide doesn't fight the morph.
+                            spendMorphContentTransform()
+                        } else {
                         // Shared-axis style: a subtle slide along X + fade. Direction follows the
                         // enum ordinal so moving "forward" slides in from the right, "back" from
                         // the left. The incoming screen enters from one side while the outgoing one
@@ -1351,11 +1423,15 @@ LaunchedEffect(Unit) {
                             if (forward) -fullWidth / 3 else fullWidth / 3
                         } + fadeOut(tween(200))
                         enter togetherWith exit
+                        }
                     },
-                    label = "screen-switch"
                 ) { view ->
+                    SpendEditMorphProvider(spendMorph, sharedScope, this, screen = view) {
                     when (view) {
-                        ActiveView.DASHBOARD -> DashboardScreen(
+                        ActiveView.DASHBOARD -> {
+                        // A MutableStateFlow: its current value is there on the first frame.
+                        val currentFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+                        DashboardScreen(
                             currentFilter = currentFilter,
                             analytics = analyticsState,
                             recentSpends = recentSpends,
@@ -1392,6 +1468,7 @@ LaunchedEffect(Unit) {
                             onRecurringBillsClick = { goToMajor(ActiveView.RECURRING_BILLS) },
                             onEditSpend = { spend ->
                                 editingSpend = spend
+                                spendMorph.onEditorOpened(spend, activeView)
                                 returnTo = activeView
                                 activeView = ActiveView.ADD_SPEND
                             },
@@ -1408,12 +1485,14 @@ LaunchedEffect(Unit) {
                                 wrappedBanner?.let { markWrappedSeen(SpendRecap.monthKey(it.year, it.month)) }
                             }
                         )
+                        }
                         ActiveView.LEND_BORROW -> LendBorrowScreen(
                             allSpends = allSpends,
                             deletedHistory = lendBorrowDeleted,
                             updatedHistory = lendBorrowUpdated,
                             onEditSpend = { spend ->
                                 editingSpend = spend
+                                spendMorph.onEditorOpened(spend, activeView)
                                 returnTo = activeView
                                 activeView = ActiveView.ADD_SPEND
                             },
@@ -1421,9 +1500,11 @@ LaunchedEffect(Unit) {
                             onShowHistory = {
                                 activeView = ActiveView.LEND_BORROW_HISTORY
                             },
-                            monthChoices = duesMonthChoices
+                            monthChoices = duesMonthChoices,
+                            scrollToTopSignal = duesScrollToTop
                         )
                         ActiveView.LEND_BORROW_HISTORY -> com.alpha.spendtracker.ui.screens.LendBorrowHistoryScreen(
+                            currentSpends = allSpends,
                             deletedHistory = lendBorrowDeleted,
                             updatedHistory = lendBorrowUpdated,
                             onRestoreHistory = { history ->
@@ -1449,7 +1530,8 @@ LaunchedEffect(Unit) {
                             }
                         )
                         ActiveView.HISTORY_TRASH -> TransactionHistoryScreen(
-                            title = "Transaction History",
+                            title = stringResource(R.string.trash_transaction_history),
+                            currentSpends = allSpends,
                             deletedHistory = regularDeleted,
                             updatedHistory = regularUpdated,
                             onRestoreHistory = { history ->
@@ -1474,7 +1556,10 @@ LaunchedEffect(Unit) {
                                 activeView = ActiveView.HISTORY
                             }
                         )
-                        ActiveView.RECURRING_BILLS -> RecurringBillsScreen(
+                        ActiveView.RECURRING_BILLS -> {
+                        // Already warm: upcomingBills (collected at the top) subscribes to it.
+                        val recurringBills by viewModel.recurringBills.collectAsStateWithLifecycle()
+                        RecurringBillsScreen(
                             bills = recurringBills,
                             suggestions = viewModel.subscriptionSuggestions.collectAsStateWithLifecycle().value,
                             onDismissSuggestion = viewModel::dismissSubscriptionSuggestion,
@@ -1506,7 +1591,12 @@ LaunchedEffect(Unit) {
                                 }
                             }
                         )
-                        ActiveView.NOTES -> NotesScreen(
+                        }
+                        ActiveView.NOTES -> {
+                        // The Notes Recycle Bin is only reachable from here: subscribe now so it
+                        // opens with its rows instead of flashing its empty state.
+                        KeepSubscribed(viewModel.noteDeletedHistory, viewModel.noteUpdatedHistory)
+                        NotesScreen(
                             notes = notes,
                             entries = noteEntries,
                             // Prefer the user's default currency symbol; fall back to ₹ when it's
@@ -1588,7 +1678,11 @@ LaunchedEffect(Unit) {
                             initialNoteUuid = pendingNoteUuid,
                             onInitialNoteConsumed = { pendingNoteUuid = null }
                         )
-                        ActiveView.NOTES_HISTORY -> NotesHistoryScreen(
+                        }
+                        ActiveView.NOTES_HISTORY -> {
+                        val noteDeletedHistory by viewModel.noteDeletedHistory.collectAsStateWithLifecycle()
+                        val noteUpdatedHistory by viewModel.noteUpdatedHistory.collectAsStateWithLifecycle()
+                        NotesHistoryScreen(
                             deletedHistory = noteDeletedHistory,
                             updatedHistory = noteUpdatedHistory,
                             currencySymbol = aiPrefs.defaultCurrency.let { if (it.isBlank() || it.length > 2) "₹" else it },
@@ -1610,6 +1704,7 @@ LaunchedEffect(Unit) {
                             },
                             onBack = { activeView = ActiveView.NOTES }
                         )
+                        }
                         ActiveView.SETTINGS -> {
                             val shareChooserTitle = stringResource(R.string.share_app_chooser)
                             SettingsScreen(
@@ -1635,6 +1730,12 @@ LaunchedEffect(Unit) {
                                         cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH)
                                     )
                                 },
+                                onWeeklyWrappedClick = {
+                                    val tz = java.util.TimeZone.getDefault()
+                                    weeklyRecapWeekKey = com.alpha.spendtracker.data.SpendRecap.dayKey(
+                                        System.currentTimeMillis(), tz
+                                    )
+                                },
                                 onShareApp = {
                                     val sendIntent: Intent = Intent().apply {
                                         action = Intent.ACTION_SEND
@@ -1650,7 +1751,10 @@ LaunchedEffect(Unit) {
                             }
                         )
                     }
-                        ActiveView.HISTORY -> HistoryScreen(
+                        ActiveView.HISTORY -> {
+                        // A MutableStateFlow: its current value is there on the first frame.
+                        val customDateRange by viewModel.customDateRange.collectAsStateWithLifecycle()
+                        HistoryScreen(
                             allSpends = nonLendBorrowSpends,
                             initialSearchQuery = historySearchQuery,
                             initialCategoryFilter = historyCategoryFilter,
@@ -1661,6 +1765,7 @@ LaunchedEffect(Unit) {
                             calendarState = historyCalendarState,
                             onEditSpend = { spend ->
                                 editingSpend = spend
+                                spendMorph.onEditorOpened(spend, activeView)
                                 returnTo = activeView
                                 activeView = ActiveView.ADD_SPEND
                             },
@@ -1670,11 +1775,22 @@ LaunchedEffect(Unit) {
                                 pendingNoteUuid = noteUuid
                                 goToMajor(ActiveView.NOTES)
                             },
-                            onShowNotification = { msg, type -> showNotification(msg, type) }
+                            onShowNotification = { msg, type -> showNotification(msg, type) },
+                            scrollToTopSignal = historyScrollToTop
                         )
-                        ActiveView.ADD_SPEND -> AddSpendScreen(
-                            editingSpend = editingSpend,
-                            prefilledSpend = prefilledBillSpend,
+                        }
+                        // The large end of the edit morph (a no-op for a new log or an edit that no row armed).
+                        ActiveView.ADD_SPEND -> {
+                        // editingSpend/prefilledBillSpend are cleared the moment the editor closes, so
+                        // while it animates out (or shrinks into its row) keep showing what it opened
+                        // with — otherwise the title and fields flip to a blank "Log transaction".
+                        // A plain holder, not state: it only matters for the frames that are drawn.
+                        val exiting = transition.targetState == EnterExitState.PostExit
+                        val shown = remember { arrayOf<Any?>(editingSpend, prefilledBillSpend) }
+                        if (!exiting) { shown[0] = editingSpend; shown[1] = prefilledBillSpend }
+                        Box(Modifier.spendEditorMorph()) { AddSpendScreen(
+                            editingSpend = shown[0] as Spend?,
+                            prefilledSpend = shown[1] as NewSpend?,
                             userAppOrder = aiPrefs.userAppOrder,
                             userCategoryOrder = aiPrefs.userCategoryOrder,
                             onSaveAppOrder = { order -> viewModel.updateAppOrder(order) },
@@ -1736,9 +1852,12 @@ LaunchedEffect(Unit) {
                                 prefilledBillSpend = null
                                 activeView = returnTo
                             }
-                        )
+                        ) }
+                        }
                     }
+                    } // SpendEditMorphProvider
                 }
+                } // SharedTransitionLayout
                 }
                 }
                 }
@@ -1748,9 +1867,14 @@ LaunchedEffect(Unit) {
                 // Cloud-sync trouble is a standing condition, not a moment, so it gets a
                 // persistent bar rather than a 3-second toast. Deliberately non-alarming: the
                 // user's data is safe locally, it just isn't mirrored yet.
+                val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
                 SyncDegradedOverlay(visible = syncStatus.isDegraded, status = syncStatus, modifier = Modifier.align(Alignment.BottomCenter))
 
-                NotificationOverlay(notification = currentNotification, modifier = Modifier.align(Alignment.TopCenter))
+                AppNotificationHost(
+                    notification = currentNotification,
+                    onDismiss = ::dismissNotification,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }
@@ -1884,6 +2008,17 @@ LaunchedEffect(Unit) {
             )
         }
 
+        if (weeklyRecapWeekKey != null && (!needsBiometric || isBiometricAuthenticated)) {
+            val weeklySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            com.alpha.spendtracker.ui.components.WeeklyWrappedSheet(
+                spends = allSpends,
+                initialWeekKey = weeklyRecapWeekKey!!,
+                currency = aiPrefs.defaultCurrency,
+                sheetState = weeklySheetState,
+                onDismiss = { weeklyRecapWeekKey = null }
+            )
+        }
+
         val currentBillToTrack = prefilledBillSpend
         if (showBillTrackingSheet && currentBillToTrack != null) {
             BillTrackingBottomSheet(
@@ -1913,15 +2048,13 @@ LaunchedEffect(Unit) {
         }
 
         if (showAiHistoryAssistant) {
-            com.alpha.spendtracker.ui.components.AiHistoryAssistantSheet(
-                messages = chatHistory,
-                status = historyStatus,
-                onSendMessage = { question, scopeText -> viewModel.askAiAboutHistory(question, scopeText) },
+            AiHistoryAssistantHost(
+                viewModel = viewModel,
+                messages = chatHistoryState,
+                clearedAt = chatClearedAtState,
+                hasDues = { hasDues },
                 onDismiss = { showAiHistoryAssistant = false },
-                sheetState = aiHistorySheetState,
-                hasDues = hasDues,
-                clearedAt = chatClearedAt,
-                onClearChat = viewModel::clearChatHistory
+                sheetState = aiHistorySheetState
             )
         }
 
@@ -2051,18 +2184,43 @@ private fun SyncDegradedOverlay(visible: Boolean, status: SyncStatus, modifier: 
     }
 }
 
+/**
+ * The history assistant sheet, with its state read here rather than in MainContainer: a new chat
+ * message or status change while the sheet is open recomposes only this, not the whole app shell.
+ * [messages] and [clearedAt] are collected (kept warm) by MainContainer; see the note there.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationOverlay(notification: BannerNotification?, modifier: Modifier = Modifier) {
-    AnimatedVisibility(
-        visible = notification != null,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-        modifier = modifier
-    ) {
-        notification?.let { n ->
-            AppNotification(message = n.message, type = n.type, action = n.action)
-        }
-    }
+private fun AiHistoryAssistantHost(
+    viewModel: SpendViewModel,
+    messages: State<List<ChatMessage>>,
+    clearedAt: State<Long>,
+    hasDues: () -> Boolean,
+    onDismiss: () -> Unit,
+    sheetState: SheetState
+) {
+    // A MutableStateFlow: its current value is there on the first frame.
+    val historyStatus by viewModel.historyStatus.collectAsStateWithLifecycle()
+    com.alpha.spendtracker.ui.components.AiHistoryAssistantSheet(
+        messages = messages.value,
+        status = historyStatus,
+        onSendMessage = { question, scopeText -> viewModel.askAiAboutHistory(question, scopeText) },
+        onDismiss = onDismiss,
+        sheetState = sheetState,
+        hasDues = hasDues(),
+        clearedAt = clearedAt.value,
+        onClearChat = viewModel::clearChatHistory
+    )
+}
+
+/**
+ * Subscribes to [flows] without reading them, so a screen opened from the current one finds them
+ * already loaded instead of showing their empty initial value for a frame. Reading nothing, it
+ * never causes a recomposition.
+ */
+@Composable
+private fun KeepSubscribed(vararg flows: StateFlow<*>) {
+    for (flow in flows) flow.collectAsStateWithLifecycle()
 }
 
 @Composable

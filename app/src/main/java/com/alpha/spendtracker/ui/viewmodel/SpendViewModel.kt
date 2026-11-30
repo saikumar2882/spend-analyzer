@@ -15,9 +15,12 @@ import com.alpha.spendtracker.util.activeAppLocale
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -89,6 +93,15 @@ class SpendViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val auth = FirebaseAuth.getInstance()
+
+    /**
+     * Where the derived analytics (filter/group/sort over the whole spend list) and the history
+     * context are computed. They used to run on the main thread on every data change and every
+     * filter tap, which made the Dashboard stutter when switching Day/Week/Month. Declared before
+     * the flows that use it: properties initialise in declaration order. Results are only ever
+     * published through `stateIn` or returned from `withContext`; no shared state is mutated here.
+     */
+    private val cpuDispatcher: CoroutineDispatcher = Dispatchers.Default
 
     companion object {
         private const val TAG = "SpendViewModel"
@@ -839,18 +852,26 @@ class SpendViewModel @Inject constructor(
             // model is handed exact figures instead of the whole log to add up.
             val currency = historyPrefs.defaultCurrency.ifBlank { "₹" }
             val today = java.text.SimpleDateFormat("yyyy-MM-dd EEEE", Locale.getDefault()).format(System.currentTimeMillis())
-            fun contextFor(limits: HistoryQuery.Limits) = HistoryQuery.build(
-                question = scopeText,
-                spends = allSpendsFlow.value,
-                currency = currency,
-                notes = notes.value,
-                noteEntries = noteEntries.value,
-                recurringBills = recurringBills.value,
-                monthlyBudget = historyPrefs.monthlyBudget,
-                earlier = earlier,
-                custom = historyPrefs.customPresets,
-                limits = limits
-            )
+            // Snapshot the inputs here, then scope/total them off the main thread: build() walks
+            // the whole spend log (filters, groups, comparisons), which is real work on a long log.
+            val spendsSnapshot = allSpendsFlow.value
+            val notesSnapshot = notes.value
+            val noteEntriesSnapshot = noteEntries.value
+            val billsSnapshot = recurringBills.value
+            suspend fun contextFor(limits: HistoryQuery.Limits) = withContext(cpuDispatcher) {
+                HistoryQuery.build(
+                    question = scopeText,
+                    spends = spendsSnapshot,
+                    currency = currency,
+                    notes = notesSnapshot,
+                    noteEntries = noteEntriesSnapshot,
+                    recurringBills = billsSnapshot,
+                    monthlyBudget = historyPrefs.monthlyBudget,
+                    earlier = earlier,
+                    custom = historyPrefs.customPresets,
+                    limits = limits
+                )
+            }
             val historyContext = contextFor(HistoryQuery.Limits.FULL)
             val contextText = historyContext.text
             val includesDues = historyContext.scope.dues != HistoryQuery.DuesMode.EXCLUDE
@@ -1262,7 +1283,7 @@ class SpendViewModel @Inject constructor(
             it.purpose != "Borrowing" &&
             it.timestamp >= startOfMonth
         }.sumOf { it.amount }
-    }.stateIn(
+    }.flowOn(cpuDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = 0.0
@@ -1275,7 +1296,7 @@ class SpendViewModel @Inject constructor(
         subscriptionDismissalRepository.dismissedKeys
     ) { spends, bills, dismissed ->
         SubscriptionFinder.find(spends, bills, dismissed, System.currentTimeMillis())
-    }.stateIn(
+    }.flowOn(cpuDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -1295,7 +1316,7 @@ class SpendViewModel @Inject constructor(
         }.sortedWith(compareBy {
             it.getDueStatus(cal).daysDiff
         })
-    }.stateIn(
+    }.flowOn(cpuDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -1321,7 +1342,7 @@ class SpendViewModel @Inject constructor(
         val prevTotal = calculatePreviousPeriodTotal(userSpends, filter, range)
         
         calculateAnalytics(filtered, filter, range, prevTotal)
-    }.stateIn(
+    }.flowOn(cpuDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SpendingAnalytics()

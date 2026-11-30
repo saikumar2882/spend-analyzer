@@ -25,6 +25,9 @@
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light mode</string>
     <string name="theme_dark">Dark mode</string>
+    <string name="theme_oled">OLED pitch-black</string>
+    <string name="theme_wallpaper">Wallpaper colors</string>
+    <string name="theme_cycle_description">Theme: %1$s. Tap for %2$s.</string>
 
     <string name="biometric_title">Biometric Lock</string>
     <string name="biometric_subtitle">Require authentication to open the app</string>
@@ -256,9 +259,28 @@
     <string name="no_modifications_tracked">No modifications tracked yet</string>
     <string name="expires_today">Expires today</string>
     <string name="days_left">%d days left</string>
+    <string name="trash_transaction_history">Transaction History</string>
+    <string name="trash_tab_deleted">Deleted</string>
+    <string name="trash_tab_edited">Edited</string>
+    <string name="trash_hint_deleted">Kept for 30 days. Tap an item to restore it.</string>
+    <string name="trash_hint_edited">Earlier versions of records you edited.</string>
+    <string name="trash_empty_body">Deleted items stay here for 30 days.</string>
+    <string name="edited_empty_body">When you edit a record, its earlier version shows up here.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_restore_version">Restore this version</string>
+    <string name="trash_delete_forever">Delete forever</string>
+    <string name="trash_remove_from_history">Remove from history</string>
+    <string name="trash_delete_forever_title">Delete forever?</string>
+    <string name="trash_delete_forever_message">This record will be removed permanently. This can\'t be undone.</string>
+    <string name="trash_item_note">Note</string>
+    <string name="trash_item_entry">Entry</string>
+    <string name="trash_untitled">Untitled</string>
+    <string name="trash_earlier_version">Earlier version</string>
+    <string name="trash_clear_all_cd">Clear all</string>
     <string name="delete_transaction_title">Delete Transaction?</string>
     <string name="delete_transaction_message">Are you sure you want to delete this transaction?</string>
     <string name="delete">Delete</string>
+    <string name="swipe_edit">Edit</string>
 
     <!-- AI Assistant Examples & AI Input -->
     <string name="ai_example_1">Summarize my spending this month</string>
@@ -373,6 +395,7 @@
     <string name="bill_logged_confirmation">Logged ₹%1$s for %2$s</string>
     <!-- Undo -->
     <string name="undo">Undo</string>
+    <string name="notification_dismiss">Dismiss</string>
     <string name="undo_deleted">Deleted</string>
     <string name="undo_saved">Saved</string>
     <string name="undo_updated">Updated</string>
@@ -425,6 +448,8 @@
     <string name="wrapped_share_text">My %1$s on Spendly</string>
     <string name="wrapped_settings_title">Monthly Wrapped</string>
     <string name="wrapped_settings_subtitle">Your month at a glance</string>
+    <string name="weekly_wrapped_settings_title">Weekly Flashcards</string>
+    <string name="weekly_wrapped_settings_subtitle">Your week at a glance</string>
     <string name="wrapped_channel_name">Monthly Wrapped</string>
     <string name="wrapped_channel_description">Once a month, when your Wrapped is ready</string>
     <string name="wrapped_notification_teaser">You spent %2$s in %1$s, mostly on %3$s. Tap to see your Wrapped.</string>
@@ -504,9 +529,9 @@
 
     <!-- Customization -->
     <string name="customize_payment_apps">Customize Payment Apps</string>
-    <string name="reorder_apps_subtitle">Pin your favorite payment apps to the front</string>
+    <string name="reorder_apps_subtitle">Long-press and drag a card to reorder your payment apps</string>
     <string name="customize_categories">Customize Categories</string>
-    <string name="reorder_categories_subtitle">Pin your top expense categories to the front</string>
+    <string name="reorder_categories_subtitle">Long-press and drag a card to reorder your categories</string>
     <string name="reset_default">Reset Default</string>
     <string name="save_order">Save Order</string>
 
@@ -516,6 +541,10 @@
     <string name="category_name_required">Enter a category name</string>
     <string name="saved_for_next_time">Saved to your list for next time</string>
     <string name="remove_from_list">Remove from list</string>
+    <string name="drag_to_reorder">Drag to reorder</string>
+    <string name="pin_to_top">Pin to top</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
     <string name="custom_presets_title">Apps &amp; categories</string>
     <string name="custom_presets_subtitle">Add your own - AI Track uses them too</string>
     <string name="custom_presets_sheet_hint">Shown when you log an expense. AI Track uses them to recognise your entries.</string>

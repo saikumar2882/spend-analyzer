@@ -65,6 +65,8 @@ class RecapWorker @AssistedInject constructor(
 
         /** Intent extra (a `yyyy-MM` month key) that opens the Wrapped sheet for that month. */
         const val EXTRA_WRAPPED_MONTH = "SHOW_WRAPPED_MONTH"
+        /** Intent extra (a `yyyy-MM-dd` day key) that opens the Weekly Recap sheet for that week. */
+        const val EXTRA_WEEKLY_RECAP_WEEK = "SHOW_WEEKLY_RECAP_WEEK"
 
         /**
          * Daily periodic work, first run at the next 7 PM. KEEP, so re-scheduling on every app
@@ -170,10 +172,11 @@ class RecapWorker @AssistedInject constructor(
         return notificationManager
     }
 
-    private fun contentIntent(requestCode: Int, wrappedMonthKey: String?): PendingIntent {
+    private fun contentIntent(requestCode: Int, wrappedMonthKey: String?, weeklyRecapWeekKey: String? = null): PendingIntent {
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             if (wrappedMonthKey != null) putExtra(EXTRA_WRAPPED_MONTH, wrappedMonthKey)
+            if (weeklyRecapWeekKey != null) putExtra(EXTRA_WEEKLY_RECAP_WEEK, weeklyRecapWeekKey)
         }
         return PendingIntent.getActivity(
             applicationContext,
@@ -219,7 +222,7 @@ class RecapWorker @AssistedInject constructor(
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setSilent(true)
             .setAutoCancel(true)
-            .setContentIntent(contentIntent(WEEKLY_NOTIFICATION_ID, null))
+            .setContentIntent(contentIntent(WEEKLY_NOTIFICATION_ID, null, SpendRecap.dayKey(recap.week.start)))
             .build()
 
         ensureChannel().notify(WEEKLY_NOTIFICATION_ID, notification)

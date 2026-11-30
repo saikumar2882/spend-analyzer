@@ -315,7 +315,7 @@ class SpendRepository(
             "customCategories" to prefs.customPresets.categories,
             "userAppOrder" to prefs.userAppOrder,
             "userCategoryOrder" to prefs.userCategoryOrder,
-            "updatedAt" to System.currentTimeMillis()
+            "updatedAt" to prefs.settingsUpdatedAt
         )
         firestorePush(
             "user settings write",

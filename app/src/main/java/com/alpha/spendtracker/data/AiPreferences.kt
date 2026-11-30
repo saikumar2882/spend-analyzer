@@ -33,7 +33,8 @@ data class AiPreferences(
     val userAppOrder: List<String> = emptyList(),
     val userCategoryOrder: List<String> = emptyList(),
     // Apps and categories the user added; see CustomPresets.
-    val customPresets: CustomPresets = CustomPresets.EMPTY
+    val customPresets: CustomPresets = CustomPresets.EMPTY,
+    val settingsUpdatedAt: Long = 0L
 )
 
 class AiPreferencesRepository(private val context: Context) {
@@ -58,6 +59,7 @@ class AiPreferencesRepository(private val context: Context) {
         val CATEGORY_ORDER = stringPreferencesKey("user_category_order")
         val CUSTOM_APPS = stringPreferencesKey("custom_apps")
         val CUSTOM_CATEGORIES = stringPreferencesKey("custom_categories")
+        val SETTINGS_UPDATED_AT = longPreferencesKey("settings_updated_at")
     }
 
     val aiPreferencesFlow: Flow<AiPreferences> = context.dataStore.data
@@ -100,7 +102,8 @@ class AiPreferencesRepository(private val context: Context) {
                 customPresets = CustomPresets(
                     apps = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_APPS]),
                     categories = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_CATEGORIES])
-                )
+                ),
+                settingsUpdatedAt = preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L
             )
         }
 
@@ -142,6 +145,7 @@ class AiPreferencesRepository(private val context: Context) {
     suspend fun updateMonthlyBudget(budget: Double) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.MONTHLY_BUDGET] = budget
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
         }
     }
 
@@ -179,12 +183,14 @@ class AiPreferencesRepository(private val context: Context) {
     suspend fun updateAppOrder(order: List<String>) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.APP_ORDER] = order.joinToString(",")
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
         }
     }
 
     suspend fun updateCategoryOrder(order: List<String>) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.CATEGORY_ORDER] = order.joinToString(",")
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
         }
     }
 
@@ -201,6 +207,7 @@ class AiPreferencesRepository(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(apps)
             preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(categories)
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
         }
     }
 
@@ -215,6 +222,7 @@ class AiPreferencesRepository(private val context: Context) {
             if (updated != current) {
                 preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(updated.apps)
                 preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(updated.categories)
+                preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
             }
         }
     }

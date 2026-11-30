@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,6 +122,10 @@ class HistoryCalendarScreenTest {
         show()
         openCalendar()
         rule.onNodeWithText("Housing").performClick()
+        // The list is filtered off the main thread, so the narrowed calendar lands a little later.
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithContentDescription("Day 3, ₹350 spent").fetchSemanticsNodes().isEmpty()
+        }
         rule.onNodeWithContentDescription("Day 3, ₹350 spent").assertDoesNotExist()
         rule.onNodeWithText("Nothing logged this month").assertExists()
     }

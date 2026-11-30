@@ -78,6 +78,13 @@ private fun noteColor(index: Int): Color = NOTE_COLORS[((index % NOTE_COLORS.siz
 
 private val entryDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
 
+/**
+ * Smallest grid cell. 220dp fit only one column on a phone (360dp screen minus 24dp padding),
+ * so grid view looked exactly like list view. 140dp gives two columns on every phone (even
+ * 320dp) and more on foldables/tablets, matching the old fixed two columns.
+ */
+private val NOTE_GRID_MIN_CELL = 140.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotesScreen(
@@ -286,13 +293,13 @@ fun NotesScreen(
                 )
             } else {
                 LazyVerticalGrid(
-                    columns = if (isNotesGridView) GridCells.Adaptive(minSize = 220.dp) else GridCells.Fixed(1),
+                    columns = if (isNotesGridView) GridCells.Adaptive(minSize = NOTE_GRID_MIN_CELL) else GridCells.Fixed(1),
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    gridItems(notes, key = { it.uuid }) { note ->
+                    gridItems(notes, key = { it.uuid }, contentType = { "noteTile" }) { note ->
                         val noteEntries = entries.filter { it.noteUuid == note.uuid }
                         val isSelected = selectedNoteUuids.contains(note.uuid)
                         NoteTile(
@@ -340,13 +347,13 @@ fun NotesScreen(
                     )
                 } else {
                     LazyVerticalGrid(
-                        columns = if (isEntriesGridView) GridCells.Adaptive(minSize = 220.dp) else GridCells.Fixed(1),
+                        columns = if (isEntriesGridView) GridCells.Adaptive(minSize = NOTE_GRID_MIN_CELL) else GridCells.Fixed(1),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 120.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        gridItems(noteEntries, key = { it.uuid }) { entry ->
+                        gridItems(noteEntries, key = { it.uuid }, contentType = { "noteEntry" }) { entry ->
                             val isSelected = selectedEntryUuids.contains(entry.uuid)
                             SwipeableLogCard(
                                 onEdit = { editingEntry = entry },
@@ -1128,7 +1135,7 @@ private fun MoveOrCopyTargetNoteDialog(
 @Composable
 private fun ColorPicker(selectedIndex: Int, onSelect: (Int) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(NOTE_COLORS.indices.toList()) { index ->
+        items(NOTE_COLORS.indices.toList(), contentType = { "colorSwatch" }) { index ->
             val color = NOTE_COLORS[index]
             val isSelected = index == selectedIndex
             Box(

@@ -1,11 +1,44 @@
 /**
  * Bottom Sheet that allows users to reorder and personalize Payment Apps and Categories.
- * Provides Pin to Top, Move Up, Move Down, and Reset to Default features.
+ * Cards are reordered by dragging (long-press the card, or grab its handle), plus Pin to Top
+ * and Reset to Default. Move up/down remain available as accessibility actions.
  */
 package com.alpha.spendtracker.ui.components
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import com.alpha.spendtracker.ui.theme.Radius
+import com.alpha.spendtracker.ui.theme.Sizes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +57,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.VerticalAlignTop
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -210,24 +241,63 @@ private fun <T> CustomizePresetsSheetContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Reorderable List
+        // Reorderable list: long-press a card (or grab its handle) and drag it up or down.
+        val listState = rememberLazyListState()
+        val dragState = rememberDragReorderState(listState) { from, to ->
+            itemList.add(to, itemList.removeAt(from))
+        }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .animateContentSize(),
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 4.dp)
         ) {
             itemsIndexed(
                 items = itemList,
-                key = { _, item -> getItemKey(item) }
+                key = { _, item -> getItemKey(item) },
+                contentType = { _, _ -> "reorderRow" }
             ) { index, item ->
+                val key = getItemKey(item)
+                val isDragging = dragState.isDragging(key)
+                val itemModifier = when {
+                    isDragging -> Modifier
+                        .zIndex(1f)
+                        .graphicsLayer { translationY = dragState.draggingItemOffset }
+                    dragState.isSettling(key) -> Modifier
+                        .zIndex(1f)
+                        .graphicsLayer { translationY = dragState.settlingOffset }
+                    else -> Modifier.animateItem()
+                }
                 ReorderableItemRow(
                     title = getItemTitle(item),
                     icon = { getItemIcon(item) },
                     index = index,
                     totalCount = itemList.size,
+                    isDragging = isDragging,
+                    modifier = itemModifier.pointerInput(key) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { dragState.onDragStart(key) },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragState.onDrag(amount.y)
+                            },
+                            onDragEnd = dragState::onDragEnd,
+                            onDragCancel = dragState::onDragEnd
+                        )
+                    },
+                    handleModifier = Modifier.pointerInput(key) {
+                        detectDragGestures(
+                            onDragStart = { dragState.onDragStart(key) },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragState.onDrag(amount.y)
+                            },
+                            onDragEnd = dragState::onDragEnd,
+                            onDragCancel = dragState::onDragEnd
+                        )
+                    },
                     onRemove = if (isRemovable(item)) {
                         {
                             itemList.remove(item)
@@ -299,24 +369,48 @@ private fun ReorderableItemRow(
     icon: @Composable () -> Unit,
     index: Int,
     totalCount: Int,
+    isDragging: Boolean,
     onMoveToTop: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
+    handleModifier: Modifier = Modifier,
     onRemove: (() -> Unit)? = null
 ) {
     val isTopItem = index == 0
+    val raised = isTopItem || isDragging
+    val pinLabel = stringResource(R.string.pin_to_top)
+    val upLabel = stringResource(R.string.move_up)
+    val downLabel = stringResource(R.string.move_down)
 
     Surface(
-        color = if (isTopItem) MaterialTheme.colorScheme.surface else Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = if (isTopItem) 2.dp else 0.dp,
-        tonalElevation = if (isTopItem) 2.dp else 0.dp,
-        modifier = Modifier.fillMaxWidth()
+        color = if (raised) MaterialTheme.colorScheme.surface else Color.Transparent,
+        shape = RoundedCornerShape(Radius.md),
+        shadowElevation = if (isDragging) 6.dp else if (isTopItem) 2.dp else 0.dp,
+        tonalElevation = if (raised) 2.dp else 0.dp,
+        border = if (isDragging) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+        } else null,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                // Drag is a pointer gesture; TalkBack users reorder through these actions.
+                customActions = buildList {
+                    if (index > 0) {
+                        add(CustomAccessibilityAction(pinLabel) { onMoveToTop(); true })
+                        add(CustomAccessibilityAction(upLabel) { onMoveUp(); true })
+                    }
+                    if (index < totalCount - 1) {
+                        add(CustomAccessibilityAction(downLabel) { onMoveDown(); true })
+                    }
+                }
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .heightIn(min = Sizes.minTouchTarget)
+                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -337,7 +431,8 @@ private fun ReorderableItemRow(
                     ),
                     color = if (isTopItem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
 
                 if (isTopItem) {
@@ -347,61 +442,26 @@ private fun ReorderableItemRow(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
                         ),
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
                     )
                 }
             }
 
-            // Order Action Controls
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (index > 0) {
-                    IconButton(
-                        onClick = onMoveToTop,
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = onMoveToTop) {
                         Icon(
                             imageVector = Icons.Rounded.VerticalAlignTop,
-                            contentDescription = "Pin to top",
+                            contentDescription = pinLabel,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onMoveUp,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Move up",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                if (index < totalCount - 1) {
-                    IconButton(
-                        onClick = onMoveDown,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDownward,
-                            contentDescription = "Move down",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
                 if (onRemove != null) {
-                    IconButton(
-                        onClick = onRemove,
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = onRemove) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = stringResource(R.string.remove_from_list),
@@ -410,7 +470,125 @@ private fun ReorderableItemRow(
                         )
                     }
                 }
+
+                // Drag handle: starts a drag immediately, no long-press needed.
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = handleModifier.size(Sizes.minTouchTarget)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragIndicator,
+                        contentDescription = stringResource(R.string.drag_to_reorder),
+                        tint = if (isDragging) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * Drag-to-reorder for a keyed [LazyColumn]. The dragged item is followed by key, not index, so it
+ * keeps its gesture as it moves through the list; it swaps with whichever item its centre crosses,
+ * and the list auto-scrolls when it is dragged past either edge.
+ */
+@Stable
+private class DragReorderState(
+    private val listState: LazyListState,
+    private val scope: CoroutineScope,
+    private val haptics: HapticFeedback,
+    private val onMove: (from: Int, to: Int) -> Unit
+) {
+    var draggingKey by mutableStateOf<Any?>(null)
+        private set
+    private var initialOffset by mutableFloatStateOf(0f)
+    private var draggedDelta by mutableFloatStateOf(0f)
+
+    var settlingKey by mutableStateOf<Any?>(null)
+        private set
+    private val settle = Animatable(0f)
+    val settlingOffset: Float get() = settle.value
+
+    private var autoScroll: Job? = null
+
+    private val draggingInfo: LazyListItemInfo?
+        get() = draggingKey?.let { key -> listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } }
+
+    /** Visual shift of the dragged item from where the list currently lays it out. */
+    val draggingItemOffset: Float
+        get() = draggingInfo?.let { initialOffset + draggedDelta - it.offset } ?: 0f
+
+    fun isDragging(key: Any) = draggingKey == key
+    fun isSettling(key: Any) = settlingKey == key
+
+    fun onDragStart(key: Any) {
+        val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        draggingKey = key
+        initialOffset = info.offset.toFloat()
+        draggedDelta = 0f
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun onDrag(deltaY: Float) {
+        draggedDelta += deltaY
+        val dragging = draggingInfo ?: return
+        val start = dragging.offset + draggingItemOffset
+        val end = start + dragging.size
+        val middle = (start + end) / 2f
+
+        val target = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+            it.key != dragging.key && middle.toInt() in it.offset..(it.offset + it.size)
+        }
+        if (target != null) {
+            // Moving the first visible item makes LazyColumn scroll to keep it in place; pin the scroll.
+            if (dragging.index == listState.firstVisibleItemIndex || target.index == listState.firstVisibleItemIndex) {
+                val idx = listState.firstVisibleItemIndex
+                val off = listState.firstVisibleItemScrollOffset
+                scope.launch { listState.scrollToItem(idx, off) }
+            }
+            onMove(dragging.index, target.index)
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            return
+        }
+
+        val viewport = listState.layoutInfo
+        val overscroll = when {
+            draggedDelta > 0 -> (end - viewport.viewportEndOffset).coerceAtLeast(0f)
+            draggedDelta < 0 -> (start - viewport.viewportStartOffset).coerceAtMost(0f)
+            else -> 0f
+        }
+        if (overscroll != 0f && autoScroll?.isActive != true) {
+            autoScroll = scope.launch { listState.scrollBy(overscroll) }
+        }
+    }
+
+    fun onDragEnd() {
+        val key = draggingKey ?: return
+        val leftover = draggingItemOffset
+        draggingKey = null
+        draggedDelta = 0f
+        autoScroll?.cancel()
+        // Glide the released card into its slot instead of snapping.
+        settlingKey = key
+        scope.launch {
+            settle.snapTo(leftover)
+            settle.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+            if (settlingKey == key) settlingKey = null
+        }
+    }
+}
+
+@Composable
+private fun rememberDragReorderState(
+    listState: LazyListState,
+    onMove: (from: Int, to: Int) -> Unit
+): DragReorderState {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val currentOnMove by rememberUpdatedState(onMove)
+    return remember(listState, scope, haptics) {
+        DragReorderState(listState, scope, haptics) { from, to -> currentOnMove(from, to) }
     }
 }

@@ -4,8 +4,11 @@
 package com.alpha.spendtracker.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -113,9 +116,19 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when (themePreference) {
+    val colorScheme = when (themePreference.effective()) {
         ThemePreference.SYSTEM -> {
             if (darkTheme) DarkColorScheme else LightColorScheme
+        }
+        // Material You: only the colorScheme roles come from the wallpaper. Everything keyed on
+        // isAppInDarkTheme (Cat*/Purpose* chart palettes, the brand gradient, OnGradient*) is
+        // independent of the scheme and keeps the app's own colours, picking light/dark as usual.
+        ThemePreference.WALLPAPER -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (darkTheme) DarkColorScheme else LightColorScheme
+            }
         }
         ThemePreference.LIGHT -> LightColorScheme
         ThemePreference.DARK -> DarkColorScheme

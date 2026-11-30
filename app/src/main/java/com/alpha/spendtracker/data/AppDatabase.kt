@@ -11,7 +11,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Spend::class, ChatMessage::class, SpendHistory::class, RecurringBill::class, Note::class, NoteEntry::class, NoteHistory::class], version = 27, exportSchema = true)
+@Database(entities = [Spend::class, ChatMessage::class, SpendHistory::class, RecurringBill::class, Note::class, NoteEntry::class, NoteHistory::class], version = 28, exportSchema = true)
 @TypeConverters(NoteConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun spendDao(): SpendDao
@@ -267,6 +267,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v27 -> v28: the first secondary indexes. Every list/flow query filters by `userId`
+         * and sorts by time, so SQLite scanned and sorted whole tables. Purely additive. The
+         * names and column order must match the `@Entity(indices = ...)` declarations exactly
+         * (Room's default `index_<table>_<cols>` names), or the post-migration check throws.
+         */
+        val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_spends_userId_timestamp` ON `spends` (`userId`, `timestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_spend_history_userId_historyType_recordedAt` ON `spend_history` (`userId`, `historyType`, `recordedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_entries_noteUuid` ON `note_entries` (`noteUuid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_history_userId_historyType_recordedAt` ON `note_history` (`userId`, `historyType`, `recordedAt`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -274,7 +289,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "spend_database"
                 )
-                .addMigrations(MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
+                .addMigrations(MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28)
                 // The real migrations handle the common 14 -> 15 -> 16 path without data loss.
                 // Older installs can be on a pre-14 schema (the app historically shipped only
                 // destructive migration and skipped some release versions), and there is no
