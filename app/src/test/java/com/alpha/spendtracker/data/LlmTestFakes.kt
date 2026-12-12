@@ -112,7 +112,7 @@ internal class ScriptedLocal(
         return ready
     }
 
-    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int): LocalReply {
+    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int, outputClass: kotlin.reflect.KClass<*>?): LocalReply {
         calls += Call(system, user, temperature, maxTokens)
         val next = script.removeFirstOrNull()
             ?: throw AssertionError("Unscripted on-device call #${calls.size}")

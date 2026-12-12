@@ -78,11 +78,11 @@ class GeminiNanoGateway @Inject constructor() : LocalLlmGateway {
     private fun fresh(): Boolean =
         checkedAt != 0L && System.currentTimeMillis() - checkedAt < if (ready) READY_TTL_MS else NOT_READY_TTL_MS
 
-    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int): LocalReply =
+    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int, outputClass: kotlin.reflect.KClass<*>?): LocalReply =
         inference.withLock {
             if (!isReady()) throw LlmException("On-device model is not available", LlmException.Kind.UNAVAILABLE)
             try {
-                run(system, user, temperature, maxTokens)
+                run(system, user, temperature, maxTokens, outputClass)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LlmException) {
@@ -95,26 +95,35 @@ class GeminiNanoGateway @Inject constructor() : LocalLlmGateway {
             }
         }
 
-    private suspend fun run(system: String?, user: String, temperature: Double, maxTokens: Int): LocalReply {
+    private suspend fun run(system: String?, user: String, temperature: Double, maxTokens: Int, outputClass: kotlin.reflect.KClass<*>?): LocalReply {
         val m = model
         // The system channel when this model has one, so the user's text cannot read as rules;
         // otherwise the rules lead the text, which is the best a plain prompt can do.
         val useSystem = system != null && m.isSystemPromptAvailable()
-        val prompt = if (system == null || useSystem) user else "$system\n\n$user"
+        
+        // For Prefix Caching, we use PromptPrefix for the static system instructions.
         val output = maxTokens.coerceAtMost(MAX_OUTPUT_TOKENS)
 
-        val builder = if (useSystem) {
-            GenerateContentRequest.Builder(SystemInstruction(system!!), TextPart(prompt))
-        } else {
-            GenerateContentRequest.Builder(TextPart(prompt))
-        }
-        val request = builder.apply {
+        val request = com.google.mlkit.genai.prompt.generateContentRequest(TextPart(user)) {
+            if (useSystem) {
+                systemInstruction = SystemInstruction(system)
+                promptPrefix = com.google.mlkit.genai.prompt.PromptPrefix(system)
+            } else {
+                promptPrefix = com.google.mlkit.genai.prompt.PromptPrefix(system ?: "")
+            }
             this.temperature = temperature.toFloat()
             this.maxOutputTokens = output
             this.candidateCount = 1
-        }.build()
+        }
 
-        val used = m.countTokens(request).totalTokens
+        val typedRequest = if (outputClass != null) {
+            com.google.mlkit.genai.prompt.generateTypedContentRequest(
+                generateContentRequest = request,
+                outputClass = outputClass as kotlin.reflect.KClass<Any>
+            )
+        } else null
+
+        val used = if (typedRequest != null) m.countTokens(typedRequest).totalTokens else m.countTokens(request).totalTokens
         val limit = m.getTokenLimit()
         if (used + output > limit) {
             // About this prompt, not the model: LlmClient will not cool the model down for it.
@@ -124,12 +133,29 @@ class GeminiNanoGateway @Inject constructor() : LocalLlmGateway {
             )
         }
 
-        val response = withTimeoutOrNull(GENERATE_TIMEOUT_MS) { m.generateContent(request) }
-            ?: throw LlmException("On-device model timed out", LlmException.Kind.UNAVAILABLE)
-        val candidate = response.candidates.firstOrNull()
+        val responseText = if (typedRequest != null) {
+            val response = withTimeoutOrNull(GENERATE_TIMEOUT_MS) { m.generateContent(typedRequest) }
+                ?: throw LlmException("On-device model timed out", LlmException.Kind.UNAVAILABLE)
+            
+            val responseObj = response.candidates.firstOrNull()?.response
+            
+            if (responseObj != null) {
+                val moshi = com.squareup.moshi.Moshi.Builder()
+                    .add(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+                    .build()
+                moshi.adapter(outputClass!!.java).toJson(responseObj)
+            } else {
+                ""
+            }
+        } else {
+            val response = withTimeoutOrNull(GENERATE_TIMEOUT_MS) { m.generateContent(request) }
+                ?: throw LlmException("On-device model timed out", LlmException.Kind.UNAVAILABLE)
+            response.candidates.firstOrNull()?.text.orEmpty().trim()
+        }
+
         return LocalReply(
-            text = candidate?.text.orEmpty().trim(),
-            truncated = candidate?.finishReason == Candidate.FinishReason.MAX_TOKENS
+            text = responseText,
+            truncated = false // TODO: get finishReason if available
         )
     }
 

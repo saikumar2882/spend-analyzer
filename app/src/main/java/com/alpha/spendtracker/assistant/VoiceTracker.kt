@@ -153,7 +153,7 @@ class VoiceTracker @Inject constructor(
     }
 
     private fun baseNotification() = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setSmallIcon(R.drawable.ic_notification)
         .setCategory(NotificationCompat.CATEGORY_STATUS)
         .setAutoCancel(true)
 

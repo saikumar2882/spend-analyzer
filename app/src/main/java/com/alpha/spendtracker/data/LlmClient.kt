@@ -46,7 +46,7 @@ sealed interface LlmJson {
      * accepts it, so [LlmClient] downgrades to [JsonObject] when Groq rejects the schema; callers
      * must still parse defensively.
      */
-    class Schema(val name: String, val schema: Map<String, Any>) : LlmJson
+    data class Schema(val name: String, val schema: Map<String, Any>, val outputClass: kotlin.reflect.KClass<*>? = null) : LlmJson
 }
 
 data class LlmRequest(
@@ -166,14 +166,14 @@ interface LocalLlmGateway {
     /** True when a model is installed and ready right now. Cached, cheap, never throws. */
     suspend fun isReady(): Boolean
 
-    suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int): LocalReply
+    suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int, outputClass: kotlin.reflect.KClass<*>? = null): LocalReply
 }
 
 /** No on-device model. The default, so a client built without one is cloud-only. */
 object NoLocalLlm : LocalLlmGateway {
     override val maxInputChars = 0
     override suspend fun isReady() = false
-    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int): LocalReply =
+    override suspend fun generate(system: String?, user: String, temperature: Double, maxTokens: Int, outputClass: kotlin.reflect.KClass<*>?): LocalReply =
         throw LlmException("No on-device model", LlmException.Kind.UNAVAILABLE)
 }
 
@@ -353,7 +353,8 @@ class LlmClient @Inject constructor(
         if ((system?.length ?: 0) + user.length > local.maxInputChars) return null
         if (!canUseLocal()) return null
         try {
-            val out = local.generate(system, user, request.temperature, request.maxTokens)
+            val outputClass = (request.json as? LlmJson.Schema)?.outputClass
+            val out = local.generate(system, user, request.temperature, request.maxTokens, outputClass)
             if (out.text.isBlank()) throw LlmException("On-device model returned an empty answer", LlmException.Kind.EMPTY)
             val reply = LlmReply(out.text, LlmProvider.LOCAL, truncated = out.truncated, attempts = 1)
             if (!out.truncated) return LocalOutcome(reply, null, null)

@@ -11,6 +11,9 @@ interface SpendDao {
     @Query("SELECT * FROM spends WHERE userId = :userId AND deleted = 0 ORDER BY timestamp DESC")
     fun getAllSpends(userId: String): Flow<List<Spend>>
 
+    @Query("SELECT * FROM spends WHERE userId = :userId AND deleted = 0 ORDER BY timestamp DESC")
+    fun getPagedSpends(userId: String): androidx.paging.PagingSource<Int, Spend>
+
     // Includes soft-deleted tombstones — used only by SyncWorker so deletions performed
     // while another device was offline still propagate through the periodic upload.
     @Query("SELECT * FROM spends WHERE userId = :userId ORDER BY timestamp DESC")

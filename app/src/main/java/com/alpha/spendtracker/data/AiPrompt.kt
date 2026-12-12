@@ -257,7 +257,11 @@ internal object AiPrompt {
     }
 
     fun jsonSchema(multi: Boolean, custom: CustomPresets = CustomPresets.EMPTY): LlmJson.Schema =
-        LlmJson.Schema(if (multi) SCHEMA_NAME_MULTI else SCHEMA_NAME_SINGLE, schema(multi, custom))
+        LlmJson.Schema(
+            if (multi) SCHEMA_NAME_MULTI else SCHEMA_NAME_SINGLE, 
+            schema(multi, custom),
+            if (multi) AiParsedTransactionList::class else AiParsedTransaction::class
+        )
 
     private fun objectOf(properties: LinkedHashMap<String, Any>): Map<String, Any> = mapOf(
         "type" to "object",

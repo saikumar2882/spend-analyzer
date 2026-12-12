@@ -7,6 +7,8 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.alpha.spendtracker.data.*
 import com.alpha.spendtracker.ui.components.APP_PRESETS
 import com.alpha.spendtracker.ui.components.toDraft
@@ -1269,6 +1271,11 @@ class SpendViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pagedSpends: kotlinx.coroutines.flow.Flow<PagingData<Spend>> = _userId.flatMapLatest { userId ->
+        repository.getPagedSpends(userId)
+    }.cachedIn(viewModelScope)
 
     val currentMonthSpent: StateFlow<Double> = allSpendsFlow.map { spends ->
         val startOfMonth = Calendar.getInstance().apply {

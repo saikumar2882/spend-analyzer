@@ -214,7 +214,7 @@ class RecapWorker @AssistedInject constructor(
         val range = "${dayFormat.format(recap.week.start)} – ${dayFormat.format(recap.week.endExclusive - 1)}"
 
         val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(ctx.getString(R.string.recap_weekly_title, range))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -239,7 +239,7 @@ class RecapWorker @AssistedInject constructor(
             ?: ctx.getString(R.string.wrapped_notification_teaser_plain, monthName, total)
 
         val notification = NotificationCompat.Builder(ctx, WRAPPED_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(ctx.getString(R.string.wrapped_notification_title, monthName))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

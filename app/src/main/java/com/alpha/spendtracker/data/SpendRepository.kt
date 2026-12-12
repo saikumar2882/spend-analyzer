@@ -26,6 +26,9 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
 
 import com.alpha.spendtracker.util.CloudEnvelope
 import com.alpha.spendtracker.util.EncryptionUtils
@@ -88,6 +91,16 @@ class SpendRepository(
     }
 
     fun getAllSpends(userId: String): Flow<List<Spend>> = spendDao.getAllSpends(userId)
+
+    fun getPagedSpends(userId: String): Flow<PagingData<Spend>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = 30,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = { spendDao.getPagedSpends(userId) }
+        ).flow
+    }
 
     fun getHistory(userId: String, type: String): Flow<List<SpendHistory>> = spendDao.getHistory(userId, type)
 

@@ -48,11 +48,15 @@ import androidx.compose.ui.unit.dp
 import com.alpha.spendtracker.R
 import com.alpha.spendtracker.data.RecurringBill
 import com.alpha.spendtracker.data.Spend
+import com.alpha.spendtracker.ui.components.AppAvatar
 import com.alpha.spendtracker.ui.components.BudgetEditorDialog
 import com.alpha.spendtracker.ui.components.DateRangePickerModal
 import com.alpha.spendtracker.ui.components.EmptyStateCard
 import com.alpha.spendtracker.ui.components.MonthlyBudgetCard
 import com.alpha.spendtracker.ui.components.NotificationType
+import com.alpha.spendtracker.ui.components.ProfileDialog
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.alpha.spendtracker.ui.components.WrappedBanner
 import com.alpha.spendtracker.ui.components.WrappedBannerInfo
 import com.alpha.spendtracker.ui.components.QuickStatsRow
@@ -69,7 +73,7 @@ import com.alpha.spendtracker.ui.components.formatCurrency
 import com.alpha.spendtracker.ui.icons.AppIcons
 import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Palette
 import com.alpha.spendtracker.ui.theme.label
 import com.alpha.spendtracker.ui.theme.next
@@ -117,6 +121,57 @@ fun DashboardScreen(
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
     var showBudgetEditorDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
+
+    val auth = remember { FirebaseAuth.getInstance() }
+    var displayName by remember { mutableStateOf(auth.currentUser?.displayName.orEmpty()) }
+    val email = auth.currentUser?.email.orEmpty()
+    val photoUrl = auth.currentUser?.photoUrl?.toString()
+
+    val effectiveDisplayName = remember(displayName, email) {
+        if (displayName.isNotBlank()) {
+            displayName.trim()
+        } else if (email.isNotBlank()) {
+            val handle = email.substringBefore('@').trim()
+            handle.split('.', '_', '-')
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { word ->
+                    word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                }
+        } else {
+            "User"
+        }
+    }
+
+    if (showProfileDialog) {
+        ProfileDialog(
+            currentName = displayName,
+            email = email,
+            photoUrl = photoUrl,
+            onDismiss = { showProfileDialog = false },
+            onSave = { newName ->
+                val currentUser = auth.currentUser
+                if (currentUser == null) {
+                    showProfileDialog = false
+                    onShowNotification("Please sign in to update your profile", NotificationType.ERROR)
+                    return@ProfileDialog
+                }
+                val request = UserProfileChangeRequest.Builder()
+                    .setDisplayName(newName)
+                    .build()
+                currentUser.updateProfile(request)
+                    .addOnCompleteListener { task ->
+                        showProfileDialog = false
+                        if (task.isSuccessful) {
+                            displayName = newName
+                            onShowNotification("Profile updated successfully", NotificationType.SUCCESS)
+                        } else {
+                            onShowNotification("Failed to update profile", NotificationType.ERROR)
+                        }
+                    }
+            }
+        )
+    }
 
     // Comes back where it was after an edit that morphed from a recent row, so the row is there to shrink into.
     val lazyListState = rememberSpendMorphListState()
@@ -174,9 +229,11 @@ fun DashboardScreen(
             ) {
                 item(contentType = "header") {
                     DashboardHeader(
+                        displayName = effectiveDisplayName,
+                        photoUrl = photoUrl,
                         themePreference = themePreference,
                         onCycleTheme = onCycleTheme,
-                        onSettingsClick = onSettingsClick,
+                        onProfileClick = { showProfileDialog = true },
                         onAiAssistantClick = onAiAssistantClick,
                         onNotesClick = onNotesClick
                     )
@@ -318,9 +375,11 @@ fun DashboardScreen(
                 ) {
                     item(contentType = "header") {
                         DashboardHeader(
+                            displayName = effectiveDisplayName,
+                            photoUrl = photoUrl,
                             themePreference = themePreference,
                             onCycleTheme = onCycleTheme,
-                            onSettingsClick = onSettingsClick,
+                            onProfileClick = { showProfileDialog = true },
                             onAiAssistantClick = onAiAssistantClick,
                             onNotesClick = onNotesClick
                         )
@@ -479,17 +538,23 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.clickable(onClick = onSettingsClick),
+                        modifier = Modifier.clickable(onClick = { showProfileDialog = true }),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
                     ) {
-                        HeaderActionButton(
-                            icon = Icons.Outlined.Menu,
-                            onClick = onSettingsClick,
-                            contentDescription = stringResource(R.string.settings_title),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            background = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable(onClick = { showProfileDialog = true }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AppAvatar(
+                                name = effectiveDisplayName,
+                                color = MaterialTheme.colorScheme.primary,
+                                size = 32.dp,
+                                photoUrl = photoUrl
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -532,9 +597,11 @@ private fun SectionHeader(title: String) {
 
 @Composable
 private fun DashboardHeader(
+    displayName: String,
+    photoUrl: String?,
     themePreference: ThemePreference,
     onCycleTheme: () -> Unit,
-    onSettingsClick: () -> Unit,
+    onProfileClick: () -> Unit,
     onAiAssistantClick: () -> Unit,
     onNotesClick: () -> Unit
 ) {
@@ -546,17 +613,23 @@ private fun DashboardHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.clickable(onClick = onSettingsClick),
+            modifier = Modifier.clickable(onClick = onProfileClick),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            HeaderActionButton(
-                icon = Icons.Outlined.Menu,
-                onClick = onSettingsClick,
-                contentDescription = stringResource(R.string.settings_title),
-                tint = MaterialTheme.colorScheme.onSurface,
-                background = MaterialTheme.colorScheme.surfaceContainerHigh
-            )
+            Box(
+                modifier = Modifier
+                    .size(Sizes.minTouchTarget)
+                    .clickable(onClick = onProfileClick),
+                contentAlignment = Alignment.Center
+            ) {
+                AppAvatar(
+                    name = displayName,
+                    color = MaterialTheme.colorScheme.primary,
+                    size = 38.dp,
+                    photoUrl = photoUrl
+                )
+            }
             Text(
                 text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.headlineLarge,

@@ -202,7 +202,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         
         _intentState.value = intent
-        checkNotificationPermission()
 
         appUpdateManager = AppUpdateManagerFactory.create(applicationContext)
         checkPlayStoreUpdate()
@@ -323,7 +322,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkNotificationPermission() {
+    fun checkNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -767,18 +766,27 @@ LaunchedEffect(Unit) {
         }
     }
 
+    // Notification permission prompt, deferred until after Privacy Policy is accepted
+    LaunchedEffect(currentUser, aiPrefs.hasAcceptedPrivacyPolicy) {
+        if (currentUser != null && aiPrefs.hasAcceptedPrivacyPolicy) {
+            delay(500) // slight delay so it doesn't overlap jarringly
+            (context as? MainActivity)?.checkNotificationPermission()
+        }
+    }
+
     // One-time offer to turn on app lock, shown once after sign-in (like Google Pay's
     // first-run security prompt). Only for signed-in users who haven't already enabled it
     // and haven't been asked before, and only on devices that can actually authenticate.
-    // The 600ms delay lets DataStore emit the real (possibly already-prompted) prefs first,
-    // so a returning user never sees a flash of this dialog.
+    // The delay lets DataStore emit the real prefs first, and asking it in SETTINGS
+    // makes it less intrusive at startup.
     var showEnableBiometricPrompt by remember { mutableStateOf(false) }
-    LaunchedEffect(currentUser, aiPrefs.isBiometricEnabled, aiPrefs.hasPromptedBiometric, pendingUpdate) {
+    LaunchedEffect(currentUser, aiPrefs.isBiometricEnabled, aiPrefs.hasPromptedBiometric, pendingUpdate, activeView) {
         if (currentUser != null && !aiPrefs.isBiometricEnabled &&
             !aiPrefs.hasPromptedBiometric && pendingUpdate == null &&
+            activeView == ActiveView.SETTINGS &&
             (context as? MainActivity)?.canAuthenticate() == true
         ) {
-            delay(600)
+            delay(800)
             showEnableBiometricPrompt = true
         } else {
             showEnableBiometricPrompt = false
@@ -1464,6 +1472,7 @@ LaunchedEffect(Unit) {
                             },
                             onAiAssistantClick = { showAiHistoryAssistant = true },
                             onNotesClick = { goToMajor(ActiveView.NOTES) },
+                            onSettingsClick = { goToMajor(ActiveView.SETTINGS) },
                             onMarkBillPaid = { bill -> viewModel.markBillAsPaid(bill) },
                             onRecurringBillsClick = { goToMajor(ActiveView.RECURRING_BILLS) },
                             onEditSpend = { spend ->

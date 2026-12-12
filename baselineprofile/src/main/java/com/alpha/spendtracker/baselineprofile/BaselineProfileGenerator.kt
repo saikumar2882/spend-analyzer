@@ -33,6 +33,7 @@ class BaselineProfileGenerator {
       pressHome()
       startActivityAndWait()
       scrollMainContentIfPresent()
+      navigateAndProfileSubScreens()
     }
 }
 
@@ -55,6 +56,23 @@ internal fun MacrobenchmarkScope.scrollMainContentIfPresent() {
     device.waitForIdle()
   } catch (ignored: StaleObjectException) {
     // The screen recomposed (a sync landed, a dialog opened). What ran so far is still recorded.
+  }
+}
+
+internal fun MacrobenchmarkScope.navigateAndProfileSubScreens() {
+  try {
+    // Try tapping History / Navigation icons if visible to warm up history screen compilation
+    val historyTab = device.findObject(By.descContains("History")) ?: device.findObject(By.textContains("History"))
+    historyTab?.click()
+    device.waitForIdle()
+    scrollMainContentIfPresent()
+
+    // Try tapping Add Spend floating action button or action item
+    val addTab = device.findObject(By.descContains("Add")) ?: device.findObject(By.textContains("Add"))
+    addTab?.click()
+    device.waitForIdle()
+  } catch (ignored: Exception) {
+    // Best-effort navigation profiling
   }
 }
 

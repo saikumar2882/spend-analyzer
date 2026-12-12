@@ -40,7 +40,7 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher) // Use app icon for now
+            .setSmallIcon(R.drawable.ic_notification) // Use standard notification icon
             .setContentTitle("Spend Tracker")
             .setContentText("You forgot to track today's expenses. Tap to track!")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

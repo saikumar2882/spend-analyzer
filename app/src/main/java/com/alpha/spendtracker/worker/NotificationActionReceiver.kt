@@ -290,7 +290,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
 
         val confirmation = NotificationCompat.Builder(context, RecurringBillWorker.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(billName)
             .setContentText(
                 context.getString(

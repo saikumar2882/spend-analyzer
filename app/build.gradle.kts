@@ -114,6 +114,10 @@ hilt {
   enableAggregatingTask = true
 }
 
+composeCompiler {
+  stabilityConfigurationFiles.add(layout.projectDirectory.file("../compose_compiler_config.conf"))
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -161,6 +165,10 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
+  implementation("androidx.room:room-paging:2.8.4")
+  implementation("androidx.paging:paging-runtime-ktx:3.3.6")
+  implementation("androidx.paging:paging-common-ktx:3.3.6")
+  implementation("androidx.paging:paging-compose:3.3.6")
   implementation(libs.androidx.datastore.preferences)
   implementation("io.coil-kt:coil-compose:2.7.0")
   implementation(libs.converter.moshi)
@@ -195,6 +203,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   ksp(libs.androidx.room.compiler)
   ksp(libs.moshi.kotlin.codegen)
+  ksp(libs.mlkit.genai.schema.compiler)
   implementation(libs.hilt.android)
   ksp(libs.hilt.compiler)
   ksp(libs.hilt.metadata)
