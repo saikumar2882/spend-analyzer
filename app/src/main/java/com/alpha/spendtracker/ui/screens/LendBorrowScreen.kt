@@ -9,8 +9,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,6 +79,7 @@ fun LendBorrowScreen(
     updatedHistory: List<SpendHistory>,
     onEditSpend: (Spend) -> Unit,
     onDeleteSpend: (Spend) -> Unit,
+    onUpdateSpend: (Spend) -> Unit = {},
     onShowHistory: () -> Unit,
     onShowNotification: (String, NotificationType) -> Unit = { _, _ -> },
     // Hoisted by the caller so open/closed months survive leaving the screen (see MonthChoices).
@@ -92,6 +95,8 @@ fun LendBorrowScreen(
     ScrollToTopOnSignal(listState, scrollToTopSignal)
     val mainTabs = listOf(stringResource(R.string.you_lent), stringResource(R.string.you_borrowed))
     var spendToDelete by remember { mutableStateOf<Spend?>(null) }
+    var spendToSettle by remember { mutableStateOf<Spend?>(null) }
+    var selectedSpendForAction by remember { mutableStateOf<Spend?>(null) }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTimeFilter by rememberSaveable { mutableStateOf(TimeFilter.ALL) }
@@ -234,6 +239,149 @@ fun LendBorrowScreen(
                 spendToDelete = null
             }
         )
+    }
+
+    if (spendToSettle != null) {
+        val currentSpendToSettle = spendToSettle!!
+        PartialSettlementDialog(
+            spend = currentSpendToSettle,
+            onDismiss = { spendToSettle = null },
+            onPartialSettle = { targetSpend, paidAmount ->
+                val newAmount = (targetSpend.amount - paidAmount).coerceAtLeast(0.0)
+                val currentDate = SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date())
+                val paidFormatted = formatCurrency(paidAmount)
+                val noteEntry = "[Paid ₹$paidFormatted on $currentDate]"
+                val updatedNotes = if (targetSpend.notes.isBlank()) noteEntry else "${targetSpend.notes}\n$noteEntry"
+                val updated = targetSpend.copy(
+                    amount = newAmount,
+                    notes = updatedNotes,
+                    updatedAt = System.currentTimeMillis()
+                )
+                onUpdateSpend(updated)
+                onShowNotification("Partial repayment of ₹$paidFormatted recorded", NotificationType.SUCCESS)
+                spendToSettle = null
+            },
+            onFullSettle = { targetSpend ->
+                onDeleteSpend(targetSpend)
+                onShowNotification("Dues marked as fully settled", NotificationType.SUCCESS)
+                spendToSettle = null
+            }
+        )
+    }
+
+    if (selectedSpendForAction != null) {
+        val actionSpend = selectedSpendForAction!!
+        val (personName, _) = parseLendBorrowNotes(actionSpend.notes, actionSpend.appName)
+        val displayTitle = if (personName.isNotBlank()) personName else actionSpend.purpose.ifBlank { "Dues" }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedSpendForAction = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Pending Balance: ₹${formatCurrency(actionSpend.amount)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Surface(
+                    onClick = {
+                        val target = actionSpend
+                        selectedSpendForAction = null
+                        spendToSettle = target
+                    },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Payments, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Partial Repayment", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val target = actionSpend
+                        selectedSpendForAction = null
+                        onDeleteSpend(target)
+                        onShowNotification("Dues marked as fully settled", NotificationType.SUCCESS)
+                    },
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("Mark Paid & Clear", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val target = actionSpend
+                        selectedSpendForAction = null
+                        onEditSpend(target)
+                    },
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurface)
+                        Text("Edit Record", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val target = actionSpend
+                        selectedSpendForAction = null
+                        spendToDelete = target
+                    },
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error)
+                        Text("Delete Record", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
     }
 
     Column(
@@ -448,7 +596,8 @@ fun LendBorrowScreen(
                         onToggle = { sections.toggle(monthKey(it)) },
                         highlightQuery = filtered.query,
                         onEditSpend = onEditSpend,
-                        onDeleteSpend = { spendToDelete = it }
+                        onDeleteSpend = { spendToDelete = it },
+                        onSettleSpend = { spendToSettle = it }
                     )
                 }
             }
@@ -489,7 +638,8 @@ fun LendBorrowScreen(
                                 onToggle = { sections.toggle(monthKey(it)) },
                                 highlightQuery = filtered.query,
                                 onEditSpend = onEditSpend,
-                                onDeleteSpend = { spendToDelete = it }
+                                onDeleteSpend = { spendToDelete = it },
+                                onSettleSpend = { spendToSettle = it }
                             )
                         }
                     }
@@ -661,7 +811,8 @@ private fun LazyListScope.duesMonthItems(
     onToggle: (String) -> Unit,
     highlightQuery: String,
     onEditSpend: (Spend) -> Unit,
-    onDeleteSpend: (Spend) -> Unit
+    onDeleteSpend: (Spend) -> Unit,
+    onSettleSpend: (Spend) -> Unit
 ) {
     groupedSpends.forEachIndexed { index, (monthHeader, spends) ->
         val monthSum = spends.sumOf { it.amount }
@@ -694,6 +845,7 @@ private fun LazyListScope.duesMonthItems(
                         spend = spend,
                         isLending = selectedTab == 0,
                         onEdit = editThis,
+                        onLongClick = { onSettleSpend(spend) },
                         highlightQuery = highlightQuery
                     )
                 }
@@ -702,11 +854,13 @@ private fun LazyListScope.duesMonthItems(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DuesSpendCard(
     spend: Spend,
     isLending: Boolean,
     onEdit: () -> Unit,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     // The search the list was filtered by; its matches are marked in the name and subtitle.
     highlightQuery: String = ""
@@ -721,7 +875,7 @@ private fun DuesSpendCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onEdit)
+            .combinedClickable(onClick = onEdit, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -792,6 +946,103 @@ private fun DuesSpendCard(
             )
         }
     }
+}
+
+@Composable
+private fun PartialSettlementDialog(
+    spend: Spend,
+    onDismiss: () -> Unit,
+    onPartialSettle: (Spend, Double) -> Unit,
+    onFullSettle: (Spend) -> Unit
+) {
+    val (personName, _) = parseLendBorrowNotes(spend.notes, spend.appName)
+    val displayTitle = if (personName.isNotBlank()) personName else spend.purpose.ifBlank { "Dues" }
+    var inputAmount by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Settle Dues — $displayTitle",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Current Pending Balance: ₹${formatCurrency(spend.amount)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = inputAmount,
+                    onValueChange = { input ->
+                        if (input.all { it.isDigit() || it == '.' }) {
+                            inputAmount = input
+                            errorMsg = null
+                        }
+                    },
+                    label = { Text("Repayment Amount (₹)") },
+                    placeholder = { Text("Enter amount paid") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
+                    ),
+                    isError = errorMsg != null,
+                    supportingText = errorMsg?.let { { Text(it) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val quickPercents = listOf(0.25 to "25%", 0.5 to "50%", 1.0 to "Full")
+                    quickPercents.forEach { (ratio, label) ->
+                        AssistChip(
+                            onClick = {
+                                val calc = spend.amount * ratio
+                                val formatted = if (calc % 1.0 == 0.0) calc.toLong().toString() else String.format(Locale.US, "%.2f", calc)
+                                inputAmount = formatted
+                                errorMsg = null
+                            },
+                            label = { Text(label) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val entered = inputAmount.toDoubleOrNull()
+                    when {
+                        entered == null || entered <= 0.0 -> {
+                            errorMsg = "Enter a valid amount"
+                        }
+                        entered >= spend.amount -> {
+                            onFullSettle(spend)
+                        }
+                        else -> {
+                            onPartialSettle(spend, entered)
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Confirm")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 private fun calculatePeopleCount(spends: List<Spend>): Int {

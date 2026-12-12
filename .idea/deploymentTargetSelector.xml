@@ -2,7 +2,7 @@
 <project version="4">
   <component name="deploymentTargetSelector">
     <selectionStates>
-      <SelectionState runConfigName="app">
+      <SelectionState runConfigName="app_new">
         <option name="selectionMode" value="DROPDOWN" />
         <DropdownSelection timestamp="2026-10-30T07:05:41.217931Z">
           <Target type="DEFAULT_BOOT">

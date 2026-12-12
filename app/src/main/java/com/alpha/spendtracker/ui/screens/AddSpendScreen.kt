@@ -52,8 +52,14 @@ import com.alpha.spendtracker.ui.components.CustomizeAppPresetsSheet
 import com.alpha.spendtracker.ui.components.CustomizeCategoryPresetsSheet
 import com.alpha.spendtracker.ui.components.getOrderedAppPresets
 import com.alpha.spendtracker.ui.components.getOrderedCategoryGridItems
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.rounded.Payments
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -491,6 +497,9 @@ fun AddSpendScreen(
                             purposeInput = it
                             addingCategory = false
                             categoryError = null
+                            try {
+                                amountFocus.requestFocus()
+                            } catch (_: Throwable) {}
                         },
                         items = pickerItems,
                         onAddNew = { addingCategory = true },
@@ -569,6 +578,33 @@ fun AddSpendScreen(
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                     )
+                }
+            }
+
+            if (isLendBorrow && editingSpend != null) {
+                item(key = "partialSettle", contentType = "partialSettleButton") {
+                    OutlinedButton(
+                        onClick = {
+                            val paid = amountInput.toDoubleOrNull() ?: 0.0
+                            val currentAmt = editingSpend.amount
+                            if (paid > 0.0 && paid < currentAmt) {
+                                val remain = currentAmt - paid
+                                val currentDate = SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date())
+                                val noteEntry = "[Paid ₹${formatPlainAmount(paid)} on $currentDate]"
+                                notesInput = if (notesInput.isBlank()) noteEntry else "$notesInput\n$noteEntry"
+                                amountInput = formatPlainAmount(remain)
+                                submit()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Payments, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Deduct Paid Amount & Save", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
                 }
             }
 
@@ -675,15 +711,42 @@ private fun AmountInputCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 16.dp, horizontal = 20.dp),
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
             horizontalAlignment = Alignment.Start
         ) {
-            Text(
-                text = "Amount",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Amount",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(50, 100, 500, 1000).forEach { mod ->
+                        Surface(
+                            onClick = {
+                                val curr = amount.toDoubleOrNull() ?: 0.0
+                                val next = curr + mod
+                                val nextStr = if (next % 1.0 == 0.0) next.toLong().toString() else next.toString()
+                                onAmountChange(nextStr)
+                            },
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "+$mod",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
@@ -740,7 +803,7 @@ private fun AmountInputCard(
                 }
             }
             if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = errorMessage,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),

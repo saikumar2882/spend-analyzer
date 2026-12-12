@@ -218,9 +218,16 @@ fun CategorySelectionGrid(
     onAddNew: (() -> Unit)? = null,
     addNewSelected: Boolean = false
 ) {
+    val totalItems = items.size + (if (onAddNew != null) 1 else 0)
+    val rowCount = remember(totalItems, columns) {
+        kotlin.math.ceil(totalItems.toDouble() / columns).toInt().coerceAtLeast(1)
+    }
+    val visibleRows = rowCount.coerceAtMost(3)
+    val gridHeight = remember(visibleRows) { (visibleRows * 78).dp }
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
-        modifier = modifier.fillMaxWidth().height(260.dp),
+        modifier = modifier.fillMaxWidth().height(gridHeight),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

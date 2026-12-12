@@ -1506,6 +1506,7 @@ LaunchedEffect(Unit) {
                                 activeView = ActiveView.ADD_SPEND
                             },
                             onDeleteSpend = { spend -> deleteSpendWithUndo(spend) },
+                            onUpdateSpend = { spend -> viewModel.updateSpend(spend) },
                             onShowHistory = {
                                 activeView = ActiveView.LEND_BORROW_HISTORY
                             },
