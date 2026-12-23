@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -34,8 +35,173 @@ data class AiPreferences(
     val userCategoryOrder: List<String> = emptyList(),
     // Apps and categories the user added; see CustomPresets.
     val customPresets: CustomPresets = CustomPresets.EMPTY,
-    val settingsUpdatedAt: Long = 0L
+    val settingsUpdatedAt: Long = 0L,
+    val monthlyBudgetUpdatedAt: Long = 0L,
+    val customAppsUpdatedAt: Long = 0L,
+    val customCategoriesUpdatedAt: Long = 0L,
+    val userAppOrderUpdatedAt: Long = 0L,
+    val userCategoryOrderUpdatedAt: Long = 0L
 )
+
+/**
+ * Shared schema and last-write-wins reconciliation rules for `users/{uid}/profile/settings`.
+ *
+ * Each synced field keeps its own timestamp so updating one field on one device (for example,
+ * adding a custom app) never overwrites or advances an unrelated field changed on another device
+ * (for example, adding a custom category or changing the monthly budget).
+ */
+object UserSettingsSync {
+    const val SETTINGS_DOC = "settings"
+
+    const val FIELD_MONTHLY_BUDGET = "monthlyBudget"
+    const val FIELD_MONTHLY_BUDGET_UPDATED_AT = "monthlyBudgetUpdatedAt"
+    const val FIELD_CUSTOM_APPS = "customApps"
+    const val FIELD_CUSTOM_APPS_UPDATED_AT = "customAppsUpdatedAt"
+    const val FIELD_CUSTOM_CATEGORIES = "customCategories"
+    const val FIELD_CUSTOM_CATEGORIES_UPDATED_AT = "customCategoriesUpdatedAt"
+    const val FIELD_USER_APP_ORDER = "userAppOrder"
+    const val FIELD_USER_APP_ORDER_UPDATED_AT = "userAppOrderUpdatedAt"
+    const val FIELD_USER_CATEGORY_ORDER = "userCategoryOrder"
+    const val FIELD_USER_CATEGORY_ORDER_UPDATED_AT = "userCategoryOrderUpdatedAt"
+    // Document-level timestamp kept for backward compatibility with older app versions.
+    const val FIELD_UPDATED_AT = "updatedAt"
+
+    data class RemoteUserSettings(
+        val monthlyBudget: Double? = null,
+        val monthlyBudgetUpdatedAt: Long? = null,
+        val customApps: List<String>? = null,
+        val customAppsUpdatedAt: Long? = null,
+        val customCategories: List<String>? = null,
+        val customCategoriesUpdatedAt: Long? = null,
+        val userAppOrder: List<String>? = null,
+        val userAppOrderUpdatedAt: Long? = null,
+        val userCategoryOrder: List<String>? = null,
+        val userCategoryOrderUpdatedAt: Long? = null,
+        val docUpdatedAt: Long = 0L
+    )
+
+    data class SyncPlan(
+        val fieldsToPush: Map<String, Any>,
+        val timestampsToStampLocally: Map<String, Long>,
+        val shouldPull: Boolean
+    )
+
+    fun fromSnapshot(doc: DocumentSnapshot): RemoteUserSettings = RemoteUserSettings(
+        monthlyBudget = doc.getDouble(FIELD_MONTHLY_BUDGET),
+        monthlyBudgetUpdatedAt = doc.getLong(FIELD_MONTHLY_BUDGET_UPDATED_AT),
+        customApps = (doc.get(FIELD_CUSTOM_APPS) as? List<*>)?.filterIsInstance<String>(),
+        customAppsUpdatedAt = doc.getLong(FIELD_CUSTOM_APPS_UPDATED_AT),
+        customCategories = (doc.get(FIELD_CUSTOM_CATEGORIES) as? List<*>)?.filterIsInstance<String>(),
+        customCategoriesUpdatedAt = doc.getLong(FIELD_CUSTOM_CATEGORIES_UPDATED_AT),
+        userAppOrder = (doc.get(FIELD_USER_APP_ORDER) as? List<*>)?.filterIsInstance<String>(),
+        userAppOrderUpdatedAt = doc.getLong(FIELD_USER_APP_ORDER_UPDATED_AT),
+        userCategoryOrder = (doc.get(FIELD_USER_CATEGORY_ORDER) as? List<*>)?.filterIsInstance<String>(),
+        userCategoryOrderUpdatedAt = doc.getLong(FIELD_USER_CATEGORY_ORDER_UPDATED_AT),
+        docUpdatedAt = doc.getLong(FIELD_UPDATED_AT) ?: 0L
+    )
+
+    /**
+     * Decides whether a remote field value should overwrite the local copy.
+     *
+     * When both sides sit on the legacy `0L` baseline (created before timestamps were recorded),
+     * prefer a non-default remote value over empty local defaults so a fresh device adopts legacy
+     * cloud settings, while never wiping non-empty local data with a legacy empty field.
+     */
+    fun shouldApplyRemote(
+        effectiveRemoteTs: Long,
+        localTs: Long,
+        remoteIsNonDefault: Boolean,
+        localIsNonDefault: Boolean
+    ): Boolean = when {
+        effectiveRemoteTs > localTs -> true
+        localTs == 0L && effectiveRemoteTs == 0L -> remoteIsNonDefault || !localIsNonDefault
+        else -> false
+    }
+
+    /** Computes what `SyncWorker` should pull from and push to `users/{uid}/profile/settings`. */
+    fun reconcile(local: AiPreferences, remote: RemoteUserSettings?, now: Long): SyncPlan {
+        val push = linkedMapOf<String, Any>()
+        val stampLocal = linkedMapOf<String, Long>()
+        var shouldPull = false
+        var maxPushedTs = 0L
+
+        fun planField(
+            fieldKey: String,
+            tsKey: String,
+            localValue: Any,
+            localTs: Long,
+            localNonDefault: Boolean,
+            remoteValue: Any?,
+            remoteFieldTs: Long?,
+            remoteNonDefault: Boolean
+        ) {
+            val remotePresent = remote != null && remoteValue != null
+            val effectiveRemoteTs = if (remotePresent) {
+                remoteFieldTs ?: remote.docUpdatedAt
+            } else {
+                0L
+            }
+
+            if (remotePresent && shouldApplyRemote(effectiveRemoteTs, localTs, remoteNonDefault, localNonDefault)) {
+                shouldPull = true
+                return
+            }
+
+            when {
+                localTs > effectiveRemoteTs -> {
+                    push[fieldKey] = localValue
+                    push[tsKey] = localTs
+                    maxPushedTs = maxOf(maxPushedTs, localTs)
+                }
+                localTs == 0L && !remotePresent && localNonDefault -> {
+                    push[fieldKey] = localValue
+                    push[tsKey] = now
+                    stampLocal[tsKey] = now
+                    maxPushedTs = maxOf(maxPushedTs, now)
+                }
+            }
+        }
+
+        planField(
+            FIELD_MONTHLY_BUDGET, FIELD_MONTHLY_BUDGET_UPDATED_AT,
+            local.monthlyBudget, local.monthlyBudgetUpdatedAt, local.monthlyBudget > 0.0,
+            remote?.monthlyBudget, remote?.monthlyBudgetUpdatedAt, (remote?.monthlyBudget ?: 0.0) > 0.0
+        )
+        planField(
+            FIELD_CUSTOM_APPS, FIELD_CUSTOM_APPS_UPDATED_AT,
+            local.customPresets.apps, local.customAppsUpdatedAt, local.customPresets.apps.isNotEmpty(),
+            remote?.customApps, remote?.customAppsUpdatedAt, !remote?.customApps.isNullOrEmpty()
+        )
+        planField(
+            FIELD_CUSTOM_CATEGORIES, FIELD_CUSTOM_CATEGORIES_UPDATED_AT,
+            local.customPresets.categories, local.customCategoriesUpdatedAt, local.customPresets.categories.isNotEmpty(),
+            remote?.customCategories, remote?.customCategoriesUpdatedAt, !remote?.customCategories.isNullOrEmpty()
+        )
+        planField(
+            FIELD_USER_APP_ORDER, FIELD_USER_APP_ORDER_UPDATED_AT,
+            local.userAppOrder, local.userAppOrderUpdatedAt, local.userAppOrder.isNotEmpty(),
+            remote?.userAppOrder, remote?.userAppOrderUpdatedAt, !remote?.userAppOrder.isNullOrEmpty()
+        )
+        planField(
+            FIELD_USER_CATEGORY_ORDER, FIELD_USER_CATEGORY_ORDER_UPDATED_AT,
+            local.userCategoryOrder, local.userCategoryOrderUpdatedAt, local.userCategoryOrder.isNotEmpty(),
+            remote?.userCategoryOrder, remote?.userCategoryOrderUpdatedAt, !remote?.userCategoryOrder.isNullOrEmpty()
+        )
+
+        if (push.isNotEmpty()) {
+            push[FIELD_UPDATED_AT] = maxOf(maxPushedTs, remote?.docUpdatedAt ?: 0L)
+        }
+
+        return SyncPlan(
+            fieldsToPush = push,
+            timestampsToStampLocally = stampLocal,
+            shouldPull = shouldPull
+        )
+    }
+
+    internal fun cleanList(raw: List<String>): List<String> =
+        CustomPresets.decode(CustomPresets.encode(raw))
+}
 
 class AiPreferencesRepository(private val context: Context) {
 
@@ -60,6 +226,11 @@ class AiPreferencesRepository(private val context: Context) {
         val CUSTOM_APPS = stringPreferencesKey("custom_apps")
         val CUSTOM_CATEGORIES = stringPreferencesKey("custom_categories")
         val SETTINGS_UPDATED_AT = longPreferencesKey("settings_updated_at")
+        val MONTHLY_BUDGET_UPDATED_AT = longPreferencesKey("monthly_budget_updated_at")
+        val CUSTOM_APPS_UPDATED_AT = longPreferencesKey("custom_apps_updated_at")
+        val CUSTOM_CATEGORIES_UPDATED_AT = longPreferencesKey("custom_categories_updated_at")
+        val USER_APP_ORDER_UPDATED_AT = longPreferencesKey("user_app_order_updated_at")
+        val USER_CATEGORY_ORDER_UPDATED_AT = longPreferencesKey("user_category_order_updated_at")
     }
 
     val aiPreferencesFlow: Flow<AiPreferences> = context.dataStore.data
@@ -80,6 +251,8 @@ class AiPreferencesRepository(private val context: Context) {
             val catOrderList = if (!catOrderRaw.isNullOrBlank()) {
                 catOrderRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             } else emptyList()
+
+            val legacyUpdatedAt = preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L
 
             AiPreferences(
                 defaultCurrency = preferences[PreferencesKeys.CURRENCY] ?: "₹",
@@ -103,7 +276,12 @@ class AiPreferencesRepository(private val context: Context) {
                     apps = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_APPS]),
                     categories = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_CATEGORIES])
                 ),
-                settingsUpdatedAt = preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L
+                settingsUpdatedAt = legacyUpdatedAt,
+                monthlyBudgetUpdatedAt = preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] ?: legacyUpdatedAt,
+                customAppsUpdatedAt = preferences[PreferencesKeys.CUSTOM_APPS_UPDATED_AT] ?: legacyUpdatedAt,
+                customCategoriesUpdatedAt = preferences[PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT] ?: legacyUpdatedAt,
+                userAppOrderUpdatedAt = preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] ?: legacyUpdatedAt,
+                userCategoryOrderUpdatedAt = preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] ?: legacyUpdatedAt
             )
         }
 
@@ -142,11 +320,17 @@ class AiPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateMonthlyBudget(budget: Double) {
+    suspend fun updateMonthlyBudget(budget: Double): Long {
+        var updatedAt = 0L
         context.dataStore.edit { preferences ->
+            preferences.migrateLegacyTimestampIfNeeded()
+            val prev = preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] ?: 0L
+            updatedAt = nextTimestamp(prev)
             preferences[PreferencesKeys.MONTHLY_BUDGET] = budget
-            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
+            preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] = updatedAt
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxOf(preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L, updatedAt)
         }
+        return updatedAt
     }
 
     suspend fun updateDynamicColor(enabled: Boolean) {
@@ -180,52 +364,203 @@ class AiPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateAppOrder(order: List<String>) {
+    suspend fun updateAppOrder(order: List<String>): Long {
+        var updatedAt = 0L
         context.dataStore.edit { preferences ->
+            preferences.migrateLegacyTimestampIfNeeded()
+            val prev = preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] ?: 0L
+            updatedAt = nextTimestamp(prev)
             preferences[PreferencesKeys.APP_ORDER] = order.joinToString(",")
-            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
+            preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] = updatedAt
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxOf(preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L, updatedAt)
         }
+        return updatedAt
     }
 
-    suspend fun updateCategoryOrder(order: List<String>) {
+    suspend fun updateCategoryOrder(order: List<String>): Long {
+        var updatedAt = 0L
         context.dataStore.edit { preferences ->
+            preferences.migrateLegacyTimestampIfNeeded()
+            val prev = preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] ?: 0L
+            updatedAt = nextTimestamp(prev)
             preferences[PreferencesKeys.CATEGORY_ORDER] = order.joinToString(",")
-            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
+            preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] = updatedAt
+            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxOf(preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L, updatedAt)
+        }
+        return updatedAt
+    }
+
+    /** Remembers [name] as one of the user's apps. Returns null when nothing changed (see [CustomPresets.withApp]). */
+    suspend fun addCustomApp(name: String): Pair<CustomPresets, Long>? =
+        updateCustomPresets(isApps = true) { it.withApp(name) }
+
+    suspend fun addCustomCategory(name: String): Pair<CustomPresets, Long>? =
+        updateCustomPresets(isApps = false) { it.withCategory(name) }
+
+    suspend fun removeCustomApp(name: String): Pair<CustomPresets, Long>? =
+        updateCustomPresets(isApps = true) { it.withoutApp(name) }
+
+    suspend fun removeCustomCategory(name: String): Pair<CustomPresets, Long>? =
+        updateCustomPresets(isApps = false) { it.withoutCategory(name) }
+
+    /**
+     * Atomically applies synced fields from Firestore, keeping each field's remote timestamp
+     * instead of stamping `System.currentTimeMillis()`. That prevents a stale snapshot from
+     * overwriting newer local edits and stops synced devices from re-uploading old values.
+     */
+    suspend fun applyRemoteUserSettings(remote: UserSettingsSync.RemoteUserSettings) {
+        context.dataStore.edit { preferences ->
+            preferences.migrateLegacyTimestampIfNeeded()
+            var maxAppliedTs = preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L
+
+            remote.monthlyBudget?.let { remoteBudget ->
+                val localTs = preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] ?: 0L
+                val localBudget = preferences[PreferencesKeys.MONTHLY_BUDGET] ?: 0.0
+                val effectiveRemoteTs = remote.monthlyBudgetUpdatedAt ?: remote.docUpdatedAt
+                if (UserSettingsSync.shouldApplyRemote(effectiveRemoteTs, localTs, remoteBudget > 0.0, localBudget > 0.0)) {
+                    if (localBudget != remoteBudget || preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] != effectiveRemoteTs) {
+                        preferences[PreferencesKeys.MONTHLY_BUDGET] = remoteBudget
+                        preferences[PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT] = effectiveRemoteTs
+                    }
+                    maxAppliedTs = maxOf(maxAppliedTs, effectiveRemoteTs)
+                }
+            }
+
+            remote.customApps?.let { rawApps ->
+                val remoteApps = UserSettingsSync.cleanList(rawApps)
+                val localTs = preferences[PreferencesKeys.CUSTOM_APPS_UPDATED_AT] ?: 0L
+                val localApps = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_APPS])
+                val effectiveRemoteTs = remote.customAppsUpdatedAt ?: remote.docUpdatedAt
+                if (UserSettingsSync.shouldApplyRemote(effectiveRemoteTs, localTs, remoteApps.isNotEmpty(), localApps.isNotEmpty())) {
+                    if (localApps != remoteApps || preferences[PreferencesKeys.CUSTOM_APPS_UPDATED_AT] != effectiveRemoteTs) {
+                        preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(remoteApps)
+                        preferences[PreferencesKeys.CUSTOM_APPS_UPDATED_AT] = effectiveRemoteTs
+                    }
+                    maxAppliedTs = maxOf(maxAppliedTs, effectiveRemoteTs)
+                }
+            }
+
+            remote.customCategories?.let { rawCategories ->
+                val remoteCategories = UserSettingsSync.cleanList(rawCategories)
+                val localTs = preferences[PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT] ?: 0L
+                val localCategories = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_CATEGORIES])
+                val effectiveRemoteTs = remote.customCategoriesUpdatedAt ?: remote.docUpdatedAt
+                if (UserSettingsSync.shouldApplyRemote(effectiveRemoteTs, localTs, remoteCategories.isNotEmpty(), localCategories.isNotEmpty())) {
+                    if (localCategories != remoteCategories || preferences[PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT] != effectiveRemoteTs) {
+                        preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(remoteCategories)
+                        preferences[PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT] = effectiveRemoteTs
+                    }
+                    maxAppliedTs = maxOf(maxAppliedTs, effectiveRemoteTs)
+                }
+            }
+
+            remote.userAppOrder?.let { rawOrder ->
+                val remoteOrder = rawOrder.map { it.trim() }.filter { it.isNotEmpty() }
+                val localTs = preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] ?: 0L
+                val localOrder = parseOrderList(preferences[PreferencesKeys.APP_ORDER])
+                val effectiveRemoteTs = remote.userAppOrderUpdatedAt ?: remote.docUpdatedAt
+                if (UserSettingsSync.shouldApplyRemote(effectiveRemoteTs, localTs, remoteOrder.isNotEmpty(), localOrder.isNotEmpty())) {
+                    if (localOrder != remoteOrder || preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] != effectiveRemoteTs) {
+                        preferences[PreferencesKeys.APP_ORDER] = remoteOrder.joinToString(",")
+                        preferences[PreferencesKeys.USER_APP_ORDER_UPDATED_AT] = effectiveRemoteTs
+                    }
+                    maxAppliedTs = maxOf(maxAppliedTs, effectiveRemoteTs)
+                }
+            }
+
+            remote.userCategoryOrder?.let { rawOrder ->
+                val remoteOrder = rawOrder.map { it.trim() }.filter { it.isNotEmpty() }
+                val localTs = preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] ?: 0L
+                val localOrder = parseOrderList(preferences[PreferencesKeys.CATEGORY_ORDER])
+                val effectiveRemoteTs = remote.userCategoryOrderUpdatedAt ?: remote.docUpdatedAt
+                if (UserSettingsSync.shouldApplyRemote(effectiveRemoteTs, localTs, remoteOrder.isNotEmpty(), localOrder.isNotEmpty())) {
+                    if (localOrder != remoteOrder || preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] != effectiveRemoteTs) {
+                        preferences[PreferencesKeys.CATEGORY_ORDER] = remoteOrder.joinToString(",")
+                        preferences[PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT] = effectiveRemoteTs
+                    }
+                    maxAppliedTs = maxOf(maxAppliedTs, effectiveRemoteTs)
+                }
+            }
+
+            if (maxAppliedTs > (preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L)) {
+                preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxAppliedTs
+            }
         }
     }
 
-    /** Remembers [name] as one of the user's apps. A name that is already known is ignored (see [CustomPresets.withApp]). */
-    suspend fun addCustomApp(name: String) = updateCustomPresets { it.withApp(name) }
-
-    suspend fun addCustomCategory(name: String) = updateCustomPresets { it.withCategory(name) }
-
-    suspend fun removeCustomApp(name: String) = updateCustomPresets { it.withoutApp(name) }
-
-    suspend fun removeCustomCategory(name: String) = updateCustomPresets { it.withoutCategory(name) }
-
-    suspend fun setCustomPresets(apps: List<String>, categories: List<String>) {
+    /** Persists timestamps assigned by `SyncWorker` when migrating legacy local-only values. */
+    suspend fun stampSettingTimestamps(timestamps: Map<String, Long>) {
+        if (timestamps.isEmpty()) return
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(apps)
-            preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(categories)
-            preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
+            preferences.migrateLegacyTimestampIfNeeded()
+            var maxTs = preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L
+            timestamps.forEach { (field, ts) ->
+                val key = when (field) {
+                    UserSettingsSync.FIELD_MONTHLY_BUDGET_UPDATED_AT -> PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT
+                    UserSettingsSync.FIELD_CUSTOM_APPS_UPDATED_AT -> PreferencesKeys.CUSTOM_APPS_UPDATED_AT
+                    UserSettingsSync.FIELD_CUSTOM_CATEGORIES_UPDATED_AT -> PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT
+                    UserSettingsSync.FIELD_USER_APP_ORDER_UPDATED_AT -> PreferencesKeys.USER_APP_ORDER_UPDATED_AT
+                    UserSettingsSync.FIELD_USER_CATEGORY_ORDER_UPDATED_AT -> PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT
+                    else -> null
+                }
+                if (key != null && (preferences[key] ?: 0L) == 0L) {
+                    preferences[key] = ts
+                    maxTs = maxOf(maxTs, ts)
+                }
+            }
+            if (maxTs > (preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L)) {
+                preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxTs
+            }
         }
     }
 
     // Read-modify-write inside one edit, so two quick additions can't overwrite each other.
-    private suspend fun updateCustomPresets(change: (CustomPresets) -> CustomPresets) {
+    private suspend fun updateCustomPresets(
+        isApps: Boolean,
+        change: (CustomPresets) -> CustomPresets
+    ): Pair<CustomPresets, Long>? {
+        var result: Pair<CustomPresets, Long>? = null
         context.dataStore.edit { preferences ->
+            preferences.migrateLegacyTimestampIfNeeded()
             val current = CustomPresets(
                 apps = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_APPS]),
                 categories = CustomPresets.decode(preferences[PreferencesKeys.CUSTOM_CATEGORIES])
             )
             val updated = change(current)
             if (updated != current) {
-                preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(updated.apps)
-                preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(updated.categories)
-                preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = System.currentTimeMillis()
+                val tsKey = if (isApps) PreferencesKeys.CUSTOM_APPS_UPDATED_AT else PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT
+                val updatedAt = nextTimestamp(preferences[tsKey] ?: 0L)
+                if (isApps) {
+                    preferences[PreferencesKeys.CUSTOM_APPS] = CustomPresets.encode(updated.apps)
+                } else {
+                    preferences[PreferencesKeys.CUSTOM_CATEGORIES] = CustomPresets.encode(updated.categories)
+                }
+                preferences[tsKey] = updatedAt
+                preferences[PreferencesKeys.SETTINGS_UPDATED_AT] = maxOf(preferences[PreferencesKeys.SETTINGS_UPDATED_AT] ?: 0L, updatedAt)
+                result = updated to updatedAt
             }
         }
+        return result
     }
+
+    private fun MutablePreferences.migrateLegacyTimestampIfNeeded() {
+        val legacy = this[PreferencesKeys.SETTINGS_UPDATED_AT] ?: return
+        if (legacy <= 0L) return
+        listOf(
+            PreferencesKeys.MONTHLY_BUDGET_UPDATED_AT,
+            PreferencesKeys.CUSTOM_APPS_UPDATED_AT,
+            PreferencesKeys.CUSTOM_CATEGORIES_UPDATED_AT,
+            PreferencesKeys.USER_APP_ORDER_UPDATED_AT,
+            PreferencesKeys.USER_CATEGORY_ORDER_UPDATED_AT
+        ).forEach { key ->
+            if (this[key] == null) this[key] = legacy
+        }
+    }
+
+    private fun nextTimestamp(previous: Long): Long = maxOf(System.currentTimeMillis(), previous + 1L)
+
+    private fun parseOrderList(raw: String?): List<String> =
+        if (!raw.isNullOrBlank()) raw.split(",").map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
 
     // Keyed by user: this DataStore is device-wide, but the chat rows are per account.
     private fun chatClearedAtKey(userId: String) = longPreferencesKey("chat_cleared_at_$userId")

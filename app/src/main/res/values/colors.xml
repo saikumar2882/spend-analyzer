@@ -12,7 +12,7 @@
     <color name="finance_green">#00C853</color>
     <color name="finance_navy">#1A237E</color>
     <color name="finance_dark">#121212</color>
-    <color name="launcher_background">#FFFFFF</color>
+    <color name="launcher_background">#F7F6FD</color>
 
     <!-- Google-style Search Widget Adaptive Colors -->
     <color name="widget_bar_bg">#F1EFF9</color>

@@ -3,6 +3,7 @@
  */
 package com.alpha.spendtracker.ui.screens
 
+import com.alpha.spendtracker.util.greetingName
 import android.app.Activity
 import androidx.compose.ui.platform.LocalContext
 import androidx.appcompat.app.AppCompatDelegate
@@ -123,18 +124,7 @@ fun SettingsScreen(
     val photoUrl = auth.currentUser?.photoUrl?.toString()
 
     val effectiveDisplayName = remember(displayName, email) {
-        if (displayName.isNotBlank()) {
-            displayName.trim()
-        } else if (email.isNotBlank()) {
-            val handle = email.substringBefore('@').trim()
-            handle.split('.', '_', '-')
-                .filter { it.isNotBlank() }
-                .joinToString(" ") { word ->
-                    word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                }
-        } else {
-            ""
-        }
+        greetingName(displayName, email).orEmpty()
     }
 
     if (showProfileDialog) {

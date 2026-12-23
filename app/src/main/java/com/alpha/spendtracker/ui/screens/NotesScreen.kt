@@ -1,6 +1,16 @@
 package com.alpha.spendtracker.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -55,7 +65,11 @@ import com.alpha.spendtracker.data.NoteField
 import com.alpha.spendtracker.ui.components.SwipeableLogCard
 import com.alpha.spendtracker.ui.components.formatCurrency
 import com.alpha.spendtracker.ui.icons.AppIcons
+import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.isAppInDarkTheme
+import com.alpha.spendtracker.ui.theme.motionDuration
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.util.rememberTranslatedText
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -255,10 +269,21 @@ fun NotesScreen(
                                 isEntriesGridView = !isEntriesGridView
                             }
                         }) {
-                            Icon(
-                                imageVector = if (currentIsGrid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                contentDescription = if (currentIsGrid) "Switch to List View" else "Switch to Grid View"
-                            )
+                            val reduceMotionIcon = rememberReduceMotion()
+                            AnimatedContent(
+                                targetState = currentIsGrid,
+                                transitionSpec = {
+                                    val dur = motionDuration(MotionDuration.SHORT, reduceMotionIcon)
+                                    (fadeIn(tween(dur)) + scaleIn(initialScale = 0.8f, animationSpec = tween(dur))) togetherWith
+                                        (fadeOut(tween(dur)) + scaleOut(targetScale = 0.8f, animationSpec = tween(dur)))
+                                },
+                                label = "notes_view_mode_icon"
+                            ) { grid ->
+                                Icon(
+                                    imageVector = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                                    contentDescription = if (grid) "Switch to List View" else "Switch to Grid View"
+                                )
+                            }
                         }
 
                         if (selectedNote != null) {
@@ -284,7 +309,28 @@ fun NotesScreen(
             )
         }
     ) { padding ->
-        if (selectedNote == null) {
+        val reduceMotion = rememberReduceMotion()
+        AnimatedContent(
+            targetState = selectedNote,
+            contentKey = { it?.uuid },
+            transitionSpec = {
+                val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                val outDur = motionDuration(150, reduceMotion)
+                val inDelay = motionDuration(70, reduceMotion)
+                if (reduceMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val drillingIn = targetState != null && initialState == null
+                    (slideInHorizontally(tween(dur, easing = MotionEasing)) { if (drillingIn) it / 8 else -it / 8 } +
+                        fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)))
+                        .togetherWith(slideOutHorizontally(tween(dur, easing = MotionEasing)) { if (drillingIn) -it / 8 else it / 8 } +
+                            fadeOut(tween(outDur, easing = MotionEasing)))
+                        .using(SizeTransform(clip = false))
+                }
+            },
+            label = "notes_level_transition"
+        ) { activeNote ->
+        if (activeNote == null) {
             // ---------- Level 1: Notes collection (Grid / List) ----------
             if (notes.isEmpty()) {
                 EmptyState(
@@ -302,37 +348,39 @@ fun NotesScreen(
                     gridItems(notes, key = { it.uuid }, contentType = { "noteTile" }) { note ->
                         val noteEntries = entries.filter { it.noteUuid == note.uuid }
                         val isSelected = selectedNoteUuids.contains(note.uuid)
-                        NoteTile(
-                            note = note,
-                            itemCount = noteEntries.size,
-                            subtotal = noteEntries.sumOf { it.amount },
-                            currencySymbol = currencySymbol,
-                            isGridView = isNotesGridView,
-                            isSelected = isSelected,
-                            isSelectionMode = isNoteSelectionMode,
-                            onClick = {
-                                if (isNoteSelectionMode) {
-                                    selectedNoteUuids = if (isSelected) selectedNoteUuids - note.uuid else selectedNoteUuids + note.uuid
-                                } else {
-                                    selectedNoteUuid = note.uuid
-                                }
-                            },
-                            onLongClick = {
-                                if (!isNoteSelectionMode) {
-                                    selectedNoteUuids = setOf(note.uuid)
-                                }
-                            },
-                            onEdit = { editingNote = note },
-                            onDelete = { noteToDelete = note },
-                            onLogAsTransaction = { onLogAsTransaction(note) }
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            NoteTile(
+                                note = note,
+                                itemCount = noteEntries.size,
+                                subtotal = noteEntries.sumOf { it.amount },
+                                currencySymbol = currencySymbol,
+                                isGridView = isNotesGridView,
+                                isSelected = isSelected,
+                                isSelectionMode = isNoteSelectionMode,
+                                onClick = {
+                                    if (isNoteSelectionMode) {
+                                        selectedNoteUuids = if (isSelected) selectedNoteUuids - note.uuid else selectedNoteUuids + note.uuid
+                                    } else {
+                                        selectedNoteUuid = note.uuid
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isNoteSelectionMode) {
+                                        selectedNoteUuids = setOf(note.uuid)
+                                    }
+                                },
+                                onEdit = { editingNote = note },
+                                onDelete = { noteToDelete = note },
+                                onLogAsTransaction = { onLogAsTransaction(note) }
+                            )
+                        }
                     }
                 }
             }
         } else {
             // ---------- Level 2: entries inside the selected note ----------
-            val accent = noteColor(selectedNote.colorIndex)
-            val noteEntries = entries.filter { it.noteUuid == selectedNote.uuid }
+            val accent = noteColor(activeNote.colorIndex)
+            val noteEntries = entries.filter { it.noteUuid == activeNote.uuid }
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 NoteSummaryHeader(
                     accent = accent,
@@ -386,6 +434,7 @@ fun NotesScreen(
                     }
                 }
             }
+        }
         }
 
         // ---------- Multi-select Action Dialogs ----------

@@ -3,12 +3,17 @@
  */
 package com.alpha.spendtracker.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +89,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.motionDuration
 import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.R
@@ -490,20 +496,38 @@ fun HistoryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (isSearchActive) {
-                SearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = stringResource(R.string.search_history_placeholder),
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.history_title),
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
+            val reduceMotion = rememberReduceMotion()
+            AnimatedContent(
+                targetState = isSearchActive,
+                transitionSpec = {
+                    val dur = motionDuration(MotionDuration.SHORT, reduceMotion)
+                    val outDur = motionDuration(110, reduceMotion)
+                    if (reduceMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        fadeIn(tween(dur, delayMillis = 50, easing = MotionEasing))
+                            .togetherWith(fadeOut(tween(outDur, easing = MotionEasing)))
+                            .using(SizeTransform(clip = false))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = "history_search_header"
+            ) { searching ->
+                if (searching) {
+                    SearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = stringResource(R.string.search_history_placeholder),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.history_title),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             SearchLensButton(
@@ -833,16 +857,36 @@ fun HistoryScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         if (isCompact) {
-            if (calendarState.showCalendar) {
+            val reduceMotion = rememberReduceMotion()
+            AnimatedContent(
+                targetState = calendarState.showCalendar,
+                transitionSpec = {
+                    val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                    val outDur = motionDuration(150, reduceMotion)
+                    val inDelay = motionDuration(70, reduceMotion)
+                    if (reduceMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        (fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(dur, easing = MotionEasing)))
+                            .togetherWith(fadeOut(tween(outDur, easing = MotionEasing)))
+                            .using(SizeTransform(clip = false))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = "history_view_mode_compact"
+            ) { showCalendar ->
+            if (showCalendar) {
                 SpendCalendarView(
                     spends = filteredHistory,
                     state = calendarState,
                     onEditSpend = onEditSpend,
                     onDeleteSpend = { spendToDelete = it },
                     onOpenNote = onOpenNote,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
+                Column(modifier = Modifier.fillMaxSize()) {
                 if (filteredHistory.isNotEmpty()) {
                     FilterSummaryBar(
                         total = filteredTotal
@@ -902,6 +946,8 @@ fun HistoryScreen(
                         }
                     }
                 }
+                }
+            }
             }
         } else {
             // Dual-Pane Responsive Layout
@@ -912,21 +958,38 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Left Pane: History List
-                Column(
+                val reduceMotionDual = rememberReduceMotion()
+                AnimatedContent(
+                    targetState = calendarState.showCalendar,
+                    transitionSpec = {
+                        val dur = motionDuration(MotionDuration.MEDIUM, reduceMotionDual)
+                        val outDur = motionDuration(150, reduceMotionDual)
+                        val inDelay = motionDuration(70, reduceMotionDual)
+                        if (reduceMotionDual) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            (fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(dur, easing = MotionEasing)))
+                                .togetherWith(fadeOut(tween(outDur, easing = MotionEasing)))
+                                .using(SizeTransform(clip = false))
+                        }
+                    },
                     modifier = Modifier
                         .weight(1.1f)
-                        .fillMaxSize()
-                ) {
-                    if (calendarState.showCalendar) {
+                        .fillMaxSize(),
+                    label = "history_view_mode_dual"
+                ) { showCalendar ->
+                    if (showCalendar) {
                         SpendCalendarView(
                             spends = filteredHistory,
                             state = calendarState,
                             onEditSpend = onEditSpend,
                             onDeleteSpend = { spendToDelete = it },
                             onOpenNote = onOpenNote,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
                         if (filteredHistory.isNotEmpty()) {
                             FilterSummaryBar(total = filteredTotal)
                             Spacer(modifier = Modifier.height(8.dp))
@@ -981,6 +1044,7 @@ fun HistoryScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1309,14 +1373,26 @@ internal fun MonthHeader(
 
 @Composable
 private fun SearchLensButton(active: Boolean, onClick: () -> Unit) {
+    val reduceMotion = rememberReduceMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
+    val bgColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "search_lens_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "search_lens_tint"
+    )
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = bgColor,
         modifier = Modifier
             .size(Sizes.minTouchTarget)
             .scale(scale)
@@ -1325,8 +1401,7 @@ private fun SearchLensButton(active: Boolean, onClick: () -> Unit) {
             Icon(
                 Icons.Rounded.Search,
                 contentDescription = if (active) "Close search" else "Search history",
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tintColor,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1335,14 +1410,26 @@ private fun SearchLensButton(active: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
+    val reduceMotion = rememberReduceMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
+    val bgColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "history_filter_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "history_filter_tint"
+    )
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = bgColor,
         modifier = Modifier
             .size(Sizes.minTouchTarget)
             .scale(scale)
@@ -1351,8 +1438,7 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
             Icon(
                 Icons.Rounded.Tune,
                 contentDescription = "Toggle filters",
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tintColor,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1363,6 +1449,13 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
 private fun FilterSummaryBar(
     total: Double
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val animatedTotal by animateFloatAsState(
+        targetValue = total.toFloat(),
+        animationSpec = tween(motionDuration(MotionDuration.MEDIUM, reduceMotion)),
+        label = "filter_summary_total"
+    )
+    val displayTotal = if (reduceMotion) total else animatedTotal.toDouble()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(14.dp),
@@ -1387,7 +1480,7 @@ private fun FilterSummaryBar(
                 )
             }
             Text(
-                text = "₹${formatCurrency(total)}",
+                text = "₹${formatCurrency(displayTotal)}",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )

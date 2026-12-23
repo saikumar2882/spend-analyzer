@@ -1,6 +1,15 @@
 package com.alpha.spendtracker.ui.screens
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,9 +50,13 @@ import com.alpha.spendtracker.ui.components.AppIconImage
 import com.alpha.spendtracker.ui.components.SwipeableLogCard
 import com.alpha.spendtracker.ui.components.formatCurrency
 import androidx.compose.ui.draw.scale
+import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Spacing
+import com.alpha.spendtracker.ui.theme.motionDuration
 import com.alpha.spendtracker.ui.theme.rememberPressScale
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.util.findActivity
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -82,19 +95,6 @@ fun RecurringBillsScreen(
     var acceptingSuggestion by remember { mutableStateOf<SubscriptionSuggestion?>(null) }
 
     val mainTabs = remember { listOf("Bills & Subscriptions", "Credit Cards") }
-
-    val displayedBills = remember(bills, selectedTab) {
-        val validBills = bills.filter { !it.deleted && (it.name.isNotBlank() || it.amount > 0 || it.appName.isNotBlank() || it.cardLast4.isNotBlank()) }
-        if (selectedTab == 1) {
-            validBills.filter { it.isCreditCardBill }
-        } else {
-            validBills.filter { !it.isCreditCardBill }
-        }
-    }
-
-    val displayedSuggestions = remember(suggestions, selectedTab) {
-        suggestions.filter { it.purpose.contains("Credit Card", ignoreCase = true) == (selectedTab == 1) }
-    }
 
     Scaffold(
         topBar = {
@@ -154,10 +154,21 @@ fun RecurringBillsScreen(
                             .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val reduceMotionTabs = rememberReduceMotion()
                         mainTabs.forEachIndexed { index, title ->
                             val isSelected = index == selectedTab
                             val activeBg = if (index == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
                             val activeFg = if (index == 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
+                            val tabBg by animateColorAsState(
+                                targetValue = if (isSelected) activeBg else Color.Transparent,
+                                animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotionTabs)),
+                                label = "bills_tab_bg"
+                            )
+                            val tabFg by animateColorAsState(
+                                targetValue = if (isSelected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotionTabs)),
+                                label = "bills_tab_fg"
+                            )
 
                             val tabInteraction = remember { MutableInteractionSource() }
                             val tabScale = rememberPressScale(tabInteraction)
@@ -165,7 +176,7 @@ fun RecurringBillsScreen(
                                 onClick = { selectedTab = index },
                                 interactionSource = tabInteraction,
                                 shape = CircleShape,
-                                color = if (isSelected) activeBg else Color.Transparent,
+                                color = tabBg,
                                 border = null,
                                 modifier = Modifier
                                     .weight(1f)
@@ -178,7 +189,7 @@ fun RecurringBillsScreen(
                                     Text(
                                         text = title,
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSelected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = tabFg
                                     )
                                 }
                             }
@@ -189,7 +200,34 @@ fun RecurringBillsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        if (displayedBills.isEmpty() && displayedSuggestions.isEmpty()) {
+        val reduceMotion = rememberReduceMotion()
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                val outDur = motionDuration(150, reduceMotion)
+                val inDelay = motionDuration(70, reduceMotion)
+                if (reduceMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(dur, easing = MotionEasing)) { if (forward) it / 8 else -it / 8 } +
+                        fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)))
+                        .togetherWith(slideOutHorizontally(tween(dur, easing = MotionEasing)) { if (forward) -it / 8 else it / 8 } +
+                            fadeOut(tween(outDur, easing = MotionEasing)))
+                        .using(SizeTransform(clip = false))
+                }
+            },
+            label = "recurring_bills_tab"
+        ) { targetTab ->
+        val tabBills = remember(bills, targetTab) {
+            val validBills = bills.filter { !it.deleted && (it.name.isNotBlank() || it.amount > 0 || it.appName.isNotBlank() || it.cardLast4.isNotBlank()) }
+            if (targetTab == 1) validBills.filter { it.isCreditCardBill } else validBills.filter { !it.isCreditCardBill }
+        }
+        val tabSuggestions = remember(suggestions, targetTab) {
+            suggestions.filter { it.purpose.contains("Credit Card", ignoreCase = true) == (targetTab == 1) }
+        }
+        if (tabBills.isEmpty() && tabSuggestions.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -201,14 +239,14 @@ fun RecurringBillsScreen(
                     modifier = Modifier.padding(horizontal = Spacing.xl)
                 ) {
                     Icon(
-                        if (selectedTab == 1) Icons.Rounded.CreditCard else Icons.AutoMirrored.Rounded.ReceiptLong,
+                        if (targetTab == 1) Icons.Rounded.CreditCard else Icons.AutoMirrored.Rounded.ReceiptLong,
                         contentDescription = null,
                         modifier = Modifier.size(52.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                     )
                     Spacer(modifier = Modifier.height(Spacing.md))
                     Text(
-                        if (selectedTab == 1) stringResource(R.string.no_bills_tracked) else stringResource(R.string.no_bills_tracked),
+                        stringResource(R.string.no_bills_tracked),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -233,7 +271,7 @@ fun RecurringBillsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
-                if (displayedSuggestions.isNotEmpty()) {
+                if (tabSuggestions.isNotEmpty()) {
                     item(key = "suggestions-header", contentType = "sectionHeader") {
                         Text(
                             text = stringResource(R.string.subscription_suggestions_title),
@@ -242,18 +280,21 @@ fun RecurringBillsScreen(
                             modifier = Modifier.padding(horizontal = Spacing.sm)
                         )
                     }
-                    items(displayedSuggestions, key = { "suggestion-${it.key}" }, contentType = { "suggestion" }) { suggestion ->
-                        SubscriptionSuggestionItem(
-                            suggestion = suggestion,
-                            onAdd = { acceptingSuggestion = suggestion },
-                            onDismiss = { onDismissSuggestion(suggestion) }
-                        )
+                    items(tabSuggestions, key = { "suggestion-${it.key}" }, contentType = { "suggestion" }) { suggestion ->
+                        Box(modifier = Modifier.animateItem()) {
+                            SubscriptionSuggestionItem(
+                                suggestion = suggestion,
+                                onAdd = { acceptingSuggestion = suggestion },
+                                onDismiss = { onDismissSuggestion(suggestion) }
+                            )
+                        }
                     }
                 }
-                items(displayedBills, key = { it.uuid }, contentType = { "billRow" }) { bill ->
+                items(tabBills, key = { it.uuid }, contentType = { "billRow" }) { bill ->
                     SwipeableLogCard(
                         onEdit = { editingBill = bill },
-                        onDelete = { billToDelete = bill }
+                        onDelete = { billToDelete = bill },
+                        modifier = Modifier.animateItem()
                     ) {
                         RecurringBillItem(
                             bill = bill,
@@ -262,6 +303,7 @@ fun RecurringBillsScreen(
                     }
                 }
             }
+        }
         }
 
         if (billToDelete != null) {

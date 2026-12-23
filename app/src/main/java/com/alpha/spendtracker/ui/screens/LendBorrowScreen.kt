@@ -8,6 +8,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
+import com.alpha.spendtracker.ui.theme.motionDuration
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -19,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,7 +99,8 @@ fun LendBorrowScreen(
     // One state for both layouts' list: only one of them is ever composed. Comes back where it was after
     // an edit that morphed from a row, so the row is there to shrink back into.
     val listState = rememberSpendMorphListState()
-    ScrollToTopOnSignal(listState, scrollToTopSignal)
+    val borrowedListState = rememberLazyListState()
+    ScrollToTopOnSignal(if (selectedTab == 0) listState else borrowedListState, scrollToTopSignal)
     val mainTabs = listOf(stringResource(R.string.you_lent), stringResource(R.string.you_borrowed))
     var spendToDelete by remember { mutableStateOf<Spend?>(null) }
     var spendToSettle by remember { mutableStateOf<Spend?>(null) }
@@ -446,10 +454,12 @@ fun LendBorrowScreen(
             )
         }
 
+        val reduceMotion = rememberReduceMotion()
+        val filterDur = motionDuration(MotionDuration.SHORT, reduceMotion)
         AnimatedVisibility(
             visible = showFilters,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
+            enter = fadeIn(tween(filterDur)) + expandVertically(tween(filterDur)),
+            exit = fadeOut(tween(filterDur)) + shrinkVertically(tween(filterDur))
         ) {
             Column {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -525,7 +535,31 @@ fun LendBorrowScreen(
         val isCompact = windowWidthClass == WindowWidthSizeClass.COMPACT
 
         if (isCompact) {
-            if (filteredSpends.isEmpty()) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                    val outDur = motionDuration(150, reduceMotion)
+                    val inDelay = motionDuration(70, reduceMotion)
+                    if (reduceMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        val forward = targetState > initialState
+                        (slideInHorizontally(tween(dur, easing = MotionEasing)) { if (forward) it / 8 else -it / 8 } +
+                            fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)))
+                            .togetherWith(slideOutHorizontally(tween(dur, easing = MotionEasing)) { if (forward) -it / 8 else it / 8 } +
+                                fadeOut(tween(outDur, easing = MotionEasing)))
+                            .using(SizeTransform(clip = false))
+                    }
+                },
+                label = "dues_tab_content"
+            ) { targetTab ->
+            val tabSpends = if (targetTab == 0) filtered.result.lent else filtered.result.borrowed
+            val tabPeopleCount = remember(tabSpends) { calculatePeopleCount(tabSpends) }
+            val tabGroupedSpends = remember(tabSpends) {
+                tabSpends.groupBy { formatMonth(it.timestamp) }.toList()
+            }
+            if (tabSpends.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -552,13 +586,13 @@ fun LendBorrowScreen(
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "No ${mainTabs[selectedTab].lowercase()} records",
+                            text = "No ${mainTabs[targetTab].lowercase()} records",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (selectedTab == 0) "Money you lend to others will appear here."
+                            text = if (targetTab == 0) "Money you lend to others will appear here."
                                    else "Money you borrow from others will appear here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -570,36 +604,38 @@ fun LendBorrowScreen(
                 // No spacedBy here: a month's header and its rows are separate items now (so the
                 // header can stick), and the rows sit flush. The 16dp between the hero and each
                 // month is spelled out instead (the hero's trailing spacer, a gap item per month).
+                val tabListState = if (targetTab == 0) listState else borrowedListState
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    state = listState,
+                    state = tabListState,
                     contentPadding = PaddingValues(bottom = 120.dp)
                 ) {
                     // Summary Hero Balance Card (scrolls away; only the month headers stick)
-                    item(key = "summary-hero-$selectedTab", contentType = "summary") {
+                    item(key = "summary-hero-$targetTab", contentType = "summary") {
                         Column {
                             SummaryHeroCard(
-                                isLending = selectedTab == 0,
-                                totalAmount = filteredSpends.sumOf { it.amount },
-                                peopleCount = peopleCount
+                                isLending = targetTab == 0,
+                                totalAmount = tabSpends.sumOf { it.amount },
+                                peopleCount = tabPeopleCount
                             )
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
 
                     duesMonthItems(
-                        groupedSpends = groupedSpends,
-                        selectedTab = selectedTab,
+                        groupedSpends = tabGroupedSpends,
+                        selectedTab = targetTab,
                         keyPrefix = "group",
                         gap = 16.dp,
-                        isExpanded = { sections.isExpanded(monthKey(it)) },
-                        onToggle = { sections.toggle(monthKey(it)) },
+                        isExpanded = { sections.isExpanded("$targetTab|$it") },
+                        onToggle = { sections.toggle("$targetTab|$it") },
                         highlightQuery = filtered.query,
                         onEditSpend = onEditSpend,
                         onDeleteSpend = { spendToDelete = it },
                         onSettleSpend = { spendToSettle = it }
                     )
                 }
+            }
             }
         } else {
             // Dual-Pane Layout for Foldables / Tablets
@@ -735,6 +771,13 @@ private fun SummaryHeroCard(
     totalAmount: Double,
     peopleCount: Int
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val animatedTotal by animateFloatAsState(
+        targetValue = totalAmount.toFloat(),
+        animationSpec = tween(motionDuration(MotionDuration.MEDIUM, reduceMotion)),
+        label = "dues_hero_total"
+    )
+    val displayTotal = if (reduceMotion) totalAmount else animatedTotal.toDouble()
     val labelText = if (isLending) stringResource(R.string.total_outstanding_to_you) else stringResource(R.string.total_outstanding_by_you)
     val peopleText = stringResource(R.string.across_people, peopleCount)
     val cardBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.03f)
@@ -764,7 +807,7 @@ private fun SummaryHeroCard(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "₹${formatCurrency(totalAmount)}",
+                    text = "₹${formatCurrency(displayTotal)}",
                     style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp).asMoney(),
                     color = contentFg
                 )
@@ -1187,6 +1230,7 @@ internal fun SegmentedTabs(
     onSelect: (Int) -> Unit,
     accentSecondTab: Boolean = true
 ) {
+    val reduceMotion = rememberReduceMotion()
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1204,6 +1248,16 @@ internal fun SegmentedTabs(
                 val neutral = index == 0 || !accentSecondTab
                 val activeBg = if (neutral) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.errorContainer
                 val activeFg = if (neutral) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
+                val tabBg by animateColorAsState(
+                    targetValue = if (isSelected) activeBg else Color.Transparent,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "segmented_tab_bg"
+                )
+                val tabFg by animateColorAsState(
+                    targetValue = if (isSelected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "segmented_tab_fg"
+                )
                 val tabInteraction = remember { MutableInteractionSource() }
                 val tabScale = rememberPressScale(tabInteraction)
 
@@ -1211,7 +1265,7 @@ internal fun SegmentedTabs(
                     onClick = { onSelect(index) },
                     interactionSource = tabInteraction,
                     shape = CircleShape,
-                    color = if (isSelected) activeBg else Color.Transparent,
+                    color = tabBg,
                     border = null,
                     shadowElevation = if (isSelected) 1.dp else 0.dp,
                     modifier = Modifier
@@ -1227,7 +1281,7 @@ internal fun SegmentedTabs(
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = if (isSelected) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tabFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1240,14 +1294,26 @@ internal fun SegmentedTabs(
 
 @Composable
 private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
+    val reduceMotion = rememberReduceMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
+    val bgColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "dues_filter_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "dues_filter_tint"
+    )
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(12.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = bgColor,
         modifier = Modifier
             .size(44.dp)
             .scale(scale)
@@ -1256,8 +1322,7 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
             Icon(
                 Icons.Rounded.Tune,
                 contentDescription = "Toggle filters",
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tintColor,
                 modifier = Modifier.size(20.dp)
             )
         }

@@ -38,8 +38,10 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.alpha.spendtracker.ui.theme.MotionDuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -455,11 +457,17 @@ fun PresetGridCard(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val surfaceColor = if (isSelected) {
+    val reduceMotion = rememberReduceMotion()
+    val targetSurfaceColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
+    val surfaceColor by animateColorAsState(
+        targetValue = targetSurfaceColor,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "preset_grid_surface"
+    )
 
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource, pressedScale = 0.95f)
@@ -565,11 +573,16 @@ fun SwipeableLogCard(
             val isSwipingRight = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd || dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             val isSwipingLeft = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
 
-            val color = when {
+            val targetColor = when {
                 isSwipingRight -> MaterialTheme.colorScheme.primaryContainer
                 isSwipingLeft -> MaterialTheme.colorScheme.errorContainer
                 else -> Color.Transparent
             }
+            val color by animateColorAsState(
+                targetValue = targetColor,
+                animationSpec = tween(motionDuration(150, reduceMotion)),
+                label = "swipe_bg_color"
+            )
             val alignment = when {
                 isSwipingRight -> Alignment.CenterStart
                 isSwipingLeft -> Alignment.CenterEnd

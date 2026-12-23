@@ -275,7 +275,7 @@ class SpendRepository(
     }
 
     private fun startUserSettingsSync(userDoc: DocumentReference, scope: CoroutineScope) {
-        val ref = userDoc.collection(PROFILE_COLLECTION).document("settings")
+        val ref = userDoc.collection(PROFILE_COLLECTION).document(UserSettingsSync.SETTINGS_DOC)
         syncListeners.add(
             ref.addSnapshotListener { snapshot, e ->
                 if (e != null) {
@@ -283,33 +283,10 @@ class SpendRepository(
                     return@addSnapshotListener
                 }
                 if (snapshot != null && snapshot.exists()) {
-                    val budget = snapshot.getDouble("monthlyBudget")
-                    @Suppress("UNCHECKED_CAST")
-                    val apps = snapshot.get("customApps") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val categories = snapshot.get("customCategories") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val appOrder = snapshot.get("userAppOrder") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val catOrder = snapshot.get("userCategoryOrder") as? List<String>
-
+                    val remote = UserSettingsSync.fromSnapshot(snapshot)
                     scope.launch(Dispatchers.IO) {
                         try {
-                            if (budget != null) {
-                                aiPreferencesRepository?.updateMonthlyBudget(budget)
-                            }
-                            if (apps != null || categories != null) {
-                                aiPreferencesRepository?.setCustomPresets(
-                                    apps = apps ?: emptyList(),
-                                    categories = categories ?: emptyList()
-                                )
-                            }
-                            if (appOrder != null) {
-                                aiPreferencesRepository?.updateAppOrder(appOrder)
-                            }
-                            if (catOrder != null) {
-                                aiPreferencesRepository?.updateCategoryOrder(catOrder)
-                            }
+                            aiPreferencesRepository?.applyRemoteUserSettings(remote)
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             Log.e(tag, "Failed to update local user settings preferences", e)
@@ -320,31 +297,70 @@ class SpendRepository(
         )
     }
 
-    fun publishUserSettings(userId: String, prefs: AiPreferences) {
-        if (userId.isBlank() || userId == "anonymous" || FirebaseAuth.getInstance().currentUser == null) return
-        val data = mapOf(
-            "monthlyBudget" to prefs.monthlyBudget,
-            "customApps" to prefs.customPresets.apps,
-            "customCategories" to prefs.customPresets.categories,
-            "userAppOrder" to prefs.userAppOrder,
-            "userCategoryOrder" to prefs.userCategoryOrder,
-            "updatedAt" to prefs.settingsUpdatedAt
+    fun publishMonthlyBudget(userId: String, budget: Double, updatedAt: Long) =
+        publishUserSettingFields(
+            userId,
+            mapOf(
+                UserSettingsSync.FIELD_MONTHLY_BUDGET to budget,
+                UserSettingsSync.FIELD_MONTHLY_BUDGET_UPDATED_AT to updatedAt,
+                UserSettingsSync.FIELD_UPDATED_AT to updatedAt
+            ),
+            "monthly budget write"
         )
-        firestorePush(
-            "user settings write",
-            firestore.collection("users").document(userId)
-                .collection(PROFILE_COLLECTION).document("settings")
-                .set(data, com.google.firebase.firestore.SetOptions.merge())
-        )
-    }
 
-    fun publishMonthlyBudget(userId: String, budget: Double) {
-        if (userId.isBlank() || userId == "anonymous" || FirebaseAuth.getInstance().currentUser == null) return
+    fun publishCustomApps(userId: String, apps: List<String>, updatedAt: Long) =
+        publishUserSettingFields(
+            userId,
+            mapOf(
+                UserSettingsSync.FIELD_CUSTOM_APPS to apps,
+                UserSettingsSync.FIELD_CUSTOM_APPS_UPDATED_AT to updatedAt,
+                UserSettingsSync.FIELD_UPDATED_AT to updatedAt
+            ),
+            "custom apps write"
+        )
+
+    fun publishCustomCategories(userId: String, categories: List<String>, updatedAt: Long) =
+        publishUserSettingFields(
+            userId,
+            mapOf(
+                UserSettingsSync.FIELD_CUSTOM_CATEGORIES to categories,
+                UserSettingsSync.FIELD_CUSTOM_CATEGORIES_UPDATED_AT to updatedAt,
+                UserSettingsSync.FIELD_UPDATED_AT to updatedAt
+            ),
+            "custom categories write"
+        )
+
+    fun publishAppOrder(userId: String, order: List<String>, updatedAt: Long) =
+        publishUserSettingFields(
+            userId,
+            mapOf(
+                UserSettingsSync.FIELD_USER_APP_ORDER to order,
+                UserSettingsSync.FIELD_USER_APP_ORDER_UPDATED_AT to updatedAt,
+                UserSettingsSync.FIELD_UPDATED_AT to updatedAt
+            ),
+            "app order write"
+        )
+
+    fun publishCategoryOrder(userId: String, order: List<String>, updatedAt: Long) =
+        publishUserSettingFields(
+            userId,
+            mapOf(
+                UserSettingsSync.FIELD_USER_CATEGORY_ORDER to order,
+                UserSettingsSync.FIELD_USER_CATEGORY_ORDER_UPDATED_AT to updatedAt,
+                UserSettingsSync.FIELD_UPDATED_AT to updatedAt
+            ),
+            "category order write"
+        )
+
+    private fun publishUserSettingFields(userId: String, fields: Map<String, Any>, what: String) {
+        val currentUid = FirebaseAuth.getInstance().currentUser?.uid
+        if (currentUid.isNullOrBlank() || userId.isBlank() || userId == "anonymous") return
+        val targetUserId = if (currentUid != userId) currentUid else userId
         firestorePush(
-            "monthly budget write",
-            firestore.collection("users").document(userId)
-                .collection(PROFILE_COLLECTION).document("settings")
-                .set(mapOf("monthlyBudget" to budget, "updatedAt" to System.currentTimeMillis()), com.google.firebase.firestore.SetOptions.merge())
+            what,
+            firestore.collection("users").document(targetUserId)
+                .collection(PROFILE_COLLECTION).document(UserSettingsSync.SETTINGS_DOC)
+                .set(fields, com.google.firebase.firestore.SetOptions.merge())
         )
     }
 

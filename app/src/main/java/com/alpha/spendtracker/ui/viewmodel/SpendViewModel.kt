@@ -1110,8 +1110,8 @@ class SpendViewModel @Inject constructor(
 
     fun updateMonthlyBudget(budget: Double) {
         viewModelScope.launch {
-            aiPrefsRepository.updateMonthlyBudget(budget)
-            repository.publishMonthlyBudget(_userId.value, budget)
+            val updatedAt = aiPrefsRepository.updateMonthlyBudget(budget)
+            repository.publishMonthlyBudget(_userId.value, budget, updatedAt)
         }
     }
 
@@ -1178,15 +1178,15 @@ class SpendViewModel @Inject constructor(
 
     fun updateAppOrder(order: List<String>) {
         viewModelScope.launch {
-            aiPrefsRepository.updateAppOrder(order)
-            publishUserSettings()
+            val updatedAt = aiPrefsRepository.updateAppOrder(order)
+            repository.publishAppOrder(_userId.value, order, updatedAt)
         }
     }
 
     fun updateCategoryOrder(order: List<String>) {
         viewModelScope.launch {
-            aiPrefsRepository.updateCategoryOrder(order)
-            publishUserSettings()
+            val updatedAt = aiPrefsRepository.updateCategoryOrder(order)
+            repository.publishCategoryOrder(_userId.value, order, updatedAt)
         }
     }
 
@@ -1194,37 +1194,34 @@ class SpendViewModel @Inject constructor(
     // "Add new" entries on the log forms, removable from the customize sheets.
     fun addCustomApp(name: String) {
         viewModelScope.launch {
-            aiPrefsRepository.addCustomApp(name)
-            publishUserSettings()
+            aiPrefsRepository.addCustomApp(name)?.let { (updated, updatedAt) ->
+                repository.publishCustomApps(_userId.value, updated.apps, updatedAt)
+            }
         }
     }
 
     fun addCustomCategory(name: String) {
         viewModelScope.launch {
-            aiPrefsRepository.addCustomCategory(name)
-            publishUserSettings()
+            aiPrefsRepository.addCustomCategory(name)?.let { (updated, updatedAt) ->
+                repository.publishCustomCategories(_userId.value, updated.categories, updatedAt)
+            }
         }
     }
 
     fun removeCustomApp(name: String) {
         viewModelScope.launch {
-            aiPrefsRepository.removeCustomApp(name)
-            publishUserSettings()
+            aiPrefsRepository.removeCustomApp(name)?.let { (updated, updatedAt) ->
+                repository.publishCustomApps(_userId.value, updated.apps, updatedAt)
+            }
         }
     }
 
     fun removeCustomCategory(name: String) {
         viewModelScope.launch {
-            aiPrefsRepository.removeCustomCategory(name)
-            publishUserSettings()
+            aiPrefsRepository.removeCustomCategory(name)?.let { (updated, updatedAt) ->
+                repository.publishCustomCategories(_userId.value, updated.categories, updatedAt)
+            }
         }
-    }
-
-    private suspend fun publishUserSettings() {
-        try {
-            val prefs = aiPrefsRepository.aiPreferencesFlow.first()
-            repository.publishUserSettings(_userId.value, prefs)
-        } catch (_: Exception) {}
     }
 
     // A list: one sentence can hold several expenses ("tea 20, auto 80"). Never empty on success.

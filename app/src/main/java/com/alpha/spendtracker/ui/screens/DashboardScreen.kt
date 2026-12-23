@@ -3,7 +3,9 @@
  */
 package com.alpha.spendtracker.ui.screens
 
+import com.alpha.spendtracker.util.greetingName
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -77,12 +79,15 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Palette
 import com.alpha.spendtracker.ui.theme.label
 import com.alpha.spendtracker.ui.theme.next
+import com.alpha.spendtracker.ui.theme.MotionDuration
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
 import com.alpha.spendtracker.ui.theme.ThemePreference
 import com.alpha.spendtracker.ui.theme.WindowWidthSizeClass
+import com.alpha.spendtracker.ui.theme.motionDuration
 import com.alpha.spendtracker.ui.theme.rememberPressScale
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.ui.theme.rememberWindowWidthSizeClass
 import com.alpha.spendtracker.ui.viewmodel.SpendingAnalytics
 import com.alpha.spendtracker.ui.viewmodel.TimeFilter
@@ -129,18 +134,7 @@ fun DashboardScreen(
     val photoUrl = auth.currentUser?.photoUrl?.toString()
 
     val effectiveDisplayName = remember(displayName, email) {
-        if (displayName.isNotBlank()) {
-            displayName.trim()
-        } else if (email.isNotBlank()) {
-            val handle = email.substringBefore('@').trim()
-            handle.split('.', '_', '-')
-                .filter { it.isNotBlank() }
-                .joinToString(" ") { word ->
-                    word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                }
-        } else {
-            "User"
-        }
+        greetingName(displayName, email) ?: "User"
     }
 
     if (showProfileDialog) {
@@ -517,10 +511,12 @@ fun DashboardScreen(
             }
         }
 
+        val reduceMotion = rememberReduceMotion()
+        val headerDur = motionDuration(MotionDuration.SHORT, reduceMotion)
         AnimatedVisibility(
             visible = showCompactHeader,
-            enter = fadeIn() + slideInVertically(),
-            exit = fadeOut() + slideOutVertically(),
+            enter = fadeIn(tween(headerDur)) + slideInVertically(tween(headerDur)) { -it / 2 },
+            exit = fadeOut(tween(headerDur)) + slideOutVertically(tween(headerDur)) { -it / 2 },
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(

@@ -7,6 +7,8 @@ package com.alpha.spendtracker.ui.components
 import androidx.compose.ui.res.stringResource
 import com.alpha.spendtracker.R
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
@@ -116,6 +119,7 @@ fun TimeFilterSelectorRow(
         TimeFilter.CUSTOM to stringResource(R.string.custom)
     )
 
+    val reduceMotion = rememberReduceMotion()
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
@@ -133,6 +137,17 @@ fun TimeFilterSelectorRow(
                 val isSelected = selected == type
                 val interactionSource = remember { MutableInteractionSource() }
                 val scale = rememberPressScale(interactionSource)
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "time_filter_bg"
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "time_filter_label"
+                )
                 Surface(
                     onClick = {
                         runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
@@ -146,7 +161,7 @@ fun TimeFilterSelectorRow(
                         .scale(scale),
                     shape = CircleShape,
                     // Solid brand fill is the whole selected signal — no outline on top of it.
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    color = bgColor,
                     border = null
                 ) {
                     Box(
@@ -158,8 +173,7 @@ fun TimeFilterSelectorRow(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = labelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -637,11 +651,21 @@ fun WhereItWentCard(
             Spacer(modifier = Modifier.height(Spacing.sm))
             ChartToggle(selected = tab, onSelect = { tab = it })
             Spacer(modifier = Modifier.height(Spacing.sm))
+            val reduceMotion = rememberReduceMotion()
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
-                    (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.98f))
-                        .togetherWith(fadeOut(animationSpec = tween(180)))
+                    val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                    val outDur = motionDuration(140, reduceMotion)
+                    val inDelay = motionDuration(70, reduceMotion)
+                    if (reduceMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        (fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(dur, easing = MotionEasing)))
+                            .togetherWith(fadeOut(tween(outDur, easing = MotionEasing)))
+                            .using(SizeTransform(clip = false))
+                    }
                 },
                 label = "where_it_went"
             ) { current ->
@@ -673,6 +697,7 @@ fun WhereItWentCard(
 @Composable
 private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
     val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberReduceMotion()
     val labels = listOf(stringResource(R.string.payment_apps_tab), stringResource(R.string.purpose_tab), stringResource(R.string.trend_tab))
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -688,6 +713,17 @@ private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
                 val isSel = index == selected
                 val interactionSource = remember { MutableInteractionSource() }
                 val scale = rememberPressScale(interactionSource)
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "chart_toggle_bg"
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSel) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "chart_toggle_label"
+                )
                 Surface(
                     onClick = {
                         runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
@@ -700,7 +736,7 @@ private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
                         .scale(scale),
                     shape = CircleShape,
                     // Solid brand fill is the whole selected signal — no outline on top of it.
-                    color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    color = bgColor,
                     border = null
                 ) {
                     Box(
@@ -712,8 +748,7 @@ private fun ChartToggle(selected: Int, onSelect: (Int) -> Unit) {
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (isSel) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = labelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -810,7 +845,7 @@ fun MonthlyBudgetCard(
                     label = "budget_progress"
                 )
 
-                val (statusText, statusColor, progressColor) = when {
+                val (statusText, targetStatusColor, targetProgressColor) = when {
                     progressRatio < 0.75f -> Triple(
                         stringResource(R.string.budget_status_on_track),
                         MaterialTheme.colorScheme.onSurfaceVariant,
@@ -832,6 +867,16 @@ fun MonthlyBudgetCard(
                         MaterialTheme.colorScheme.error
                     )
                 }
+                val statusColor by animateColorAsState(
+                    targetValue = targetStatusColor,
+                    animationSpec = tween(motionDuration(MotionDuration.MEDIUM, reduceMotion)),
+                    label = "budget_status_color"
+                )
+                val progressColor by animateColorAsState(
+                    targetValue = targetProgressColor,
+                    animationSpec = tween(motionDuration(MotionDuration.MEDIUM, reduceMotion)),
+                    label = "budget_progress_color"
+                )
 
                 Text(
                     text = stringResource(R.string.monthly_budget_title),

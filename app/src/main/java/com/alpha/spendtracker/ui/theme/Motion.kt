@@ -4,6 +4,7 @@
 package com.alpha.spendtracker.ui.theme
 
 import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,11 +31,17 @@ fun rememberReduceMotion(): Boolean {
 }
 
 object MotionDuration {
-    const val SHORT = 200
-    const val MEDIUM = 400
-    const val LONG = 600
-    const val CHART_DRAW = 800
+    const val SHORT = 260
+    const val MEDIUM = 420
+    const val LONG = 650
+    const val CHART_DRAW = 850
 }
+
+/**
+ * Balanced ease-in-out curve: accelerates smoothly out of frame 0 (so no jump occurs if an
+ * early frame does layout work) and glides evenly into rest without a front-loaded snap.
+ */
+val MotionEasing = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
 
 /** [duration], or 0 when the user has asked for reduced motion. */
 fun motionDuration(duration: Int, reduceMotion: Boolean): Int = if (reduceMotion) 0 else duration

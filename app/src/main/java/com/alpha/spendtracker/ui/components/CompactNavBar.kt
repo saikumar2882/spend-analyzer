@@ -1,5 +1,7 @@
 package com.alpha.spendtracker.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,9 +29,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.alpha.spendtracker.ui.theme.MotionDuration
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
+import com.alpha.spendtracker.ui.theme.motionDuration
 import com.alpha.spendtracker.ui.theme.rememberPressScale
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 
 /** One destination in [CompactNavBar]. */
 data class NavBarItem(
@@ -46,6 +52,7 @@ data class NavBarItem(
  */
 @Composable
 fun CompactNavBar(items: List<NavBarItem>, modifier: Modifier = Modifier) {
+    val reduceMotion = rememberReduceMotion()
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
@@ -58,8 +65,13 @@ fun CompactNavBar(items: List<NavBarItem>, modifier: Modifier = Modifier) {
             items.forEach { item ->
                 val interaction = remember { MutableInteractionSource() }
                 val scale = rememberPressScale(interaction)
-                val tint = if (item.selected) MaterialTheme.colorScheme.primary
+                val targetTint = if (item.selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant
+                val tint by animateColorAsState(
+                    targetValue = targetTint,
+                    animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+                    label = "nav_item_tint"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)

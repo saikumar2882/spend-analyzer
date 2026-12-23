@@ -1,5 +1,14 @@
 package com.alpha.spendtracker.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -67,12 +76,16 @@ import com.alpha.spendtracker.data.SpendRecap
 import com.alpha.spendtracker.ui.components.HistorySpendCard
 import com.alpha.spendtracker.ui.components.SwipeableLogCard
 import com.alpha.spendtracker.ui.components.formatCurrency
+import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
 import com.alpha.spendtracker.ui.theme.asMoney
 import com.alpha.spendtracker.ui.theme.isAppInDarkTheme
+import com.alpha.spendtracker.ui.theme.motionDuration
 import com.alpha.spendtracker.ui.theme.rememberPressScale
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.util.activeAppLocale
 import com.alpha.spendtracker.util.formatDate
 import com.alpha.spendtracker.util.formatMonth
@@ -133,8 +146,21 @@ internal fun CalendarToggleButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberReduceMotion()
     val interaction = remember { MutableInteractionSource() }
     val pressScale = rememberPressScale(interaction)
+    val bgColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "calendar_toggle_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "calendar_toggle_tint"
+    )
     Surface(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -142,8 +168,7 @@ internal fun CalendarToggleButton(
         },
         interactionSource = interaction,
         shape = RoundedCornerShape(14.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = bgColor,
         modifier = modifier
             .size(Sizes.minTouchTarget)
             .scale(pressScale)
@@ -154,8 +179,7 @@ internal fun CalendarToggleButton(
                 contentDescription = stringResource(
                     if (active) R.string.history_show_list else R.string.history_show_calendar
                 ),
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                       else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tintColor,
                 modifier = Modifier.size(Sizes.iconAction)
             )
         }
@@ -190,6 +214,7 @@ internal fun SpendCalendarView(
     val todayKey = remember(now) { SpendRecap.dayKey(now, tz) }
     var selectedDay by rememberSaveable { mutableLongStateOf(0L) }
 
+    val reduceMotion = rememberReduceMotion()
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -203,27 +228,53 @@ internal fun SpendCalendarView(
             onNext = { state.monthIndex = shownIndex + 1 }
         )
         WeekdayHeader()
-        val cells = month.leadingBlanks + month.days.size
-        repeat((cells + 6) / 7) { row ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-            ) {
-                repeat(7) { column ->
-                    val day = month.days.getOrNull(row * 7 + column - month.leadingBlanks)
-                    if (day == null) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    } else {
-                        DayCell(
-                            day = day,
-                            level = SpendCalendar.level(day, month.peak),
-                            isToday = SpendRecap.dayKey(day.start, tz) == todayKey,
-                            onClick = { selectedDay = day.start },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
+        AnimatedContent(
+            targetState = shownIndex,
+            transitionSpec = {
+                val dur = motionDuration(MotionDuration.MEDIUM, reduceMotion)
+                val outDur = motionDuration(150, reduceMotion)
+                val inDelay = motionDuration(70, reduceMotion)
+                if (reduceMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(dur, easing = MotionEasing)) { if (forward) it / 8 else -it / 8 } +
+                        fadeIn(tween(dur - inDelay, delayMillis = inDelay, easing = MotionEasing)))
+                        .togetherWith(slideOutHorizontally(tween(dur, easing = MotionEasing)) { if (forward) -it / 8 else it / 8 } +
+                            fadeOut(tween(outDur, easing = MotionEasing)))
+                        .using(SizeTransform(clip = false))
+                }
+            },
+            label = "calendar_month_grid"
+        ) { targetIndex ->
+            val targetMonth = remember(spends, targetIndex, shownIndex, month) {
+                if (targetIndex == shownIndex) month
+                else SpendCalendar.build(spends, SpendCalendar.yearOf(targetIndex), SpendCalendar.monthOf(targetIndex), tz)
+            }
+            Column {
+                val cells = targetMonth.leadingBlanks + targetMonth.days.size
+                repeat((cells + 6) / 7) { row ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                    ) {
+                        repeat(7) { column ->
+                            val day = targetMonth.days.getOrNull(row * 7 + column - targetMonth.leadingBlanks)
+                            if (day == null) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            } else {
+                                DayCell(
+                                    day = day,
+                                    level = SpendCalendar.level(day, targetMonth.peak),
+                                    isToday = SpendRecap.dayKey(day.start, tz) == todayKey,
+                                    onClick = { selectedDay = day.start },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                        }
                     }
                 }
             }

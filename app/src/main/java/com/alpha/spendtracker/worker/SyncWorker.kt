@@ -17,11 +17,13 @@ import com.alpha.spendtracker.data.RecurringBillDao
 import com.alpha.spendtracker.data.Spend
 import com.alpha.spendtracker.data.SpendDao
 import com.alpha.spendtracker.data.SpendHistory
+import com.alpha.spendtracker.data.UserSettingsSync
 import com.alpha.spendtracker.util.CloudEnvelope
 import com.alpha.spendtracker.util.EncryptionUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.squareup.moshi.Moshi
 import dagger.assisted.Assisted
@@ -97,39 +99,25 @@ class SyncWorker @AssistedInject constructor(
 
             try {
                 val prefs = aiPreferencesRepository.aiPreferencesFlow.first()
-                val settingsRef = userDoc.collection("profile").document("settings")
-                val remoteSettings = settingsRef.get().await()
-                
-                val remoteUpdatedAt = remoteSettings.getLong("updatedAt") ?: 0L
-                val localUpdatedAt = prefs.settingsUpdatedAt
-                
-                if (localUpdatedAt >= remoteUpdatedAt) {
-                    val settingsData = mapOf(
-                        "monthlyBudget" to prefs.monthlyBudget,
-                        "customApps" to prefs.customPresets.apps,
-                        "customCategories" to prefs.customPresets.categories,
-                        "userAppOrder" to prefs.userAppOrder,
-                        "userCategoryOrder" to prefs.userCategoryOrder,
-                        "updatedAt" to localUpdatedAt
-                    )
-                    settingsRef.set(settingsData, com.google.firebase.firestore.SetOptions.merge()).await()
-                } else if (remoteSettings.exists()) {
-                    val budget = remoteSettings.getDouble("monthlyBudget")
-                    @Suppress("UNCHECKED_CAST")
-                    val apps = remoteSettings.get("customApps") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val categories = remoteSettings.get("customCategories") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val appOrder = remoteSettings.get("userAppOrder") as? List<String>
-                    @Suppress("UNCHECKED_CAST")
-                    val catOrder = remoteSettings.get("userCategoryOrder") as? List<String>
+                val settingsRef = userDoc.collection("profile").document(UserSettingsSync.SETTINGS_DOC)
+                // Read from the server (matching profile/security above) so an empty offline cache
+                // cannot trick a fresh device into uploading empty defaults over cloud settings.
+                val remoteSnapshot = settingsRef.get(Source.SERVER).await()
+                val remoteSettings = if (remoteSnapshot.exists()) {
+                    UserSettingsSync.fromSnapshot(remoteSnapshot)
+                } else {
+                    null
+                }
 
-                    if (budget != null) aiPreferencesRepository.updateMonthlyBudget(budget)
-                    if (apps != null || categories != null) {
-                        aiPreferencesRepository.setCustomPresets(apps ?: emptyList(), categories ?: emptyList())
-                    }
-                    if (appOrder != null) aiPreferencesRepository.updateAppOrder(appOrder)
-                    if (catOrder != null) aiPreferencesRepository.updateCategoryOrder(catOrder)
+                val plan = UserSettingsSync.reconcile(prefs, remoteSettings, System.currentTimeMillis())
+                if (plan.shouldPull && remoteSettings != null) {
+                    aiPreferencesRepository.applyRemoteUserSettings(remoteSettings)
+                }
+                if (plan.timestampsToStampLocally.isNotEmpty()) {
+                    aiPreferencesRepository.stampSettingTimestamps(plan.timestampsToStampLocally)
+                }
+                if (plan.fieldsToPush.isNotEmpty()) {
+                    settingsRef.set(plan.fieldsToPush, SetOptions.merge()).await()
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

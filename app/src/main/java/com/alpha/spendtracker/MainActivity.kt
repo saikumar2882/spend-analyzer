@@ -21,10 +21,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.splashscreen.SplashScreenViewProvider
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.view.View
+import android.view.animation.AccelerateInterpolator
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
@@ -127,7 +136,12 @@ import com.alpha.spendtracker.ui.components.toDraft
 import com.alpha.spendtracker.ui.components.AiInputBottomSheet
 import com.alpha.spendtracker.ui.components.VoiceInputOverlay
 import com.alpha.spendtracker.util.VoiceInputHelper
+import com.alpha.spendtracker.util.greetingName
 import com.alpha.spendtracker.ui.components.AppNotificationHost
+import com.alpha.spendtracker.ui.components.AppLaunchReveal
+import com.alpha.spendtracker.ui.components.ProvideAuthIntro
+import com.alpha.spendtracker.ui.components.WelcomeGreetingLead
+import com.alpha.spendtracker.ui.components.WelcomeReveal
 import com.alpha.spendtracker.ui.components.BannerNotification
 import com.alpha.spendtracker.ui.components.NotificationAction
 import com.alpha.spendtracker.ui.components.BillTrackingBottomSheet
@@ -138,7 +152,7 @@ import com.alpha.spendtracker.ui.screens.AddSpendScreen
 import com.alpha.spendtracker.ui.screens.DashboardScreen
 import com.alpha.spendtracker.ui.screens.HistoryScreen
 import com.alpha.spendtracker.ui.screens.LendBorrowScreen
-import com.alpha.spendtracker.ui.screens.LoginScreen
+import com.alpha.spendtracker.ui.screens.AuthFlowScreen
 import com.alpha.spendtracker.ui.screens.rememberHistoryCalendarState
 import com.alpha.spendtracker.ui.screens.rememberMonthChoices
 import com.alpha.spendtracker.ui.components.WrappedBannerInfo
@@ -148,15 +162,18 @@ import com.alpha.spendtracker.ui.screens.NewSpend
 import com.alpha.spendtracker.ui.screens.NotesHistoryScreen
 import com.alpha.spendtracker.ui.screens.NotesScreen
 import com.alpha.spendtracker.ui.screens.RecurringBillsScreen
-import com.alpha.spendtracker.ui.screens.RegisterScreen
 import com.alpha.spendtracker.ui.screens.SettingsScreen
 import com.alpha.spendtracker.ui.screens.TransactionHistoryScreen
+import com.alpha.spendtracker.ui.theme.MotionDuration
 import com.alpha.spendtracker.ui.theme.MyApplicationTheme
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
 import com.alpha.spendtracker.ui.theme.ThemePreference
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.isDark
+import com.alpha.spendtracker.ui.theme.motionDuration
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.ui.theme.next
 import com.alpha.spendtracker.ui.theme.rememberPressScale
 import com.alpha.spendtracker.ui.theme.rememberThemePreference
@@ -179,6 +196,10 @@ import kotlinx.coroutines.launch
 
 enum class ActiveView { DASHBOARD, LEND_BORROW, HISTORY, HISTORY_TRASH, ADD_SPEND, LEND_BORROW_HISTORY, RECURRING_BILLS, NOTES, NOTES_HISTORY, SETTINGS }
 
+private const val STARTUP_PROMPT_DELAY_MS = 15_000L
+private const val AUTH_EXIT_MS = 420
+private const val AUTH_EXIT_ZOOM = 0.08f
+
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
     private val spendViewModel: SpendViewModel by viewModels()
@@ -198,7 +219,7 @@ class MainActivity : AppCompatActivity() {
     private var _intentState = mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        installSplashScreen().setOnExitAnimationListener(::playSplashExit)
         super.onCreate(savedInstanceState)
         
         _intentState.value = intent
@@ -219,6 +240,32 @@ class MainActivity : AppCompatActivity() {
                     intent = _intentState.value,
                 )
             }
+        }
+    }
+
+    /**
+     * The splash swells slightly and fades into the first frame instead of vanishing. ObjectAnimator
+     * follows the system animator scale, so with animations off this ends at once; the splash view
+     * must be removed either way or it stays on screen.
+     *
+     * Animates the whole splash view, never `provider.iconView`: on Android 12+ that getter throws
+     * a NullPointerException when the system shows the splash without an icon, which it does for
+     * some launches that do not come from the launcher (notifications, shortcuts, adb).
+     */
+    private fun playSplashExit(provider: SplashScreenViewProvider) {
+        val splash = provider.view
+        AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(splash, View.SCALE_X, 1f, 1.1f),
+                ObjectAnimator.ofFloat(splash, View.SCALE_Y, 1f, 1.1f),
+                ObjectAnimator.ofFloat(splash, View.ALPHA, 1f, 0f)
+            )
+            duration = 280L
+            interpolator = AccelerateInterpolator(1.4f)
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = provider.remove()
+            })
+            start()
         }
     }
 
@@ -502,10 +549,42 @@ fun MainContainer(
     // whichever screen is showing. Runs once per app session; suppression is
     // per-version so a dismissed release is never re-prompted.
     val aiPrefs by viewModel.aiPreferences.collectAsStateWithLifecycle()
+    val isBiometricAuthenticated by viewModel.isBiometricAuthenticated.collectAsStateWithLifecycle()
+    val needsBiometric = aiPrefs.isBiometricEnabled
+
+    // Set while the auth screens are up, so the signed-in side knows to play the welcome moment.
+    var cameFromAuth by rememberSaveable { mutableStateOf(false) }
+    // Keeps the auth screens composed after sign-in until their exit animation has played.
+    var authExitPending by rememberSaveable { mutableStateOf(false) }
+    val welcomeName = greetingName(currentUser?.displayName, currentUser?.email)?.substringBefore(' ')
+    // Plays the kinetic Spendly launch graphic once per cold start (skipped when reduced motion is on).
+    var launchRevealPlayed by rememberSaveable { mutableStateOf(false) }
+    val isIntroAnimationShowing = !launchRevealPlayed || (currentUser != null && cameFromAuth)
+
+    // Hold startup modals (Privacy Policy, Update Available, Notification permission, App Lock offer)
+    // and ambient banners (Sync status, Wrapped) until after launch/welcome animations finish plus a
+    // calm 15-second settle window so nothing ever pops over the opening motion.
+    var startupPromptsReady by remember { mutableStateOf(false) }
+    LaunchedEffect(isIntroAnimationShowing, currentUser != null, needsBiometric, isBiometricAuthenticated) {
+        if (isIntroAnimationShowing || (currentUser != null && needsBiometric && !isBiometricAuthenticated)) {
+            startupPromptsReady = false
+            return@LaunchedEffect
+        }
+        delay(STARTUP_PROMPT_DELAY_MS)
+        startupPromptsReady = true
+    }
+
+    // Clear the redundant "Login successful!" toast while the full-screen WelcomeReveal runs.
+    LaunchedEffect(currentUser != null, isRegistering, cameFromAuth) {
+        if (currentUser != null && !isRegistering && cameFromAuth) {
+            currentNotification = null
+        }
+    }
+
     var pendingUpdate by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     val updateChecker = remember { UpdateChecker(context) }
 
-LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
         val currentVersion = packageInfo.versionName ?: "0.0.0"
         val update = updateChecker.checkForUpdates(currentVersion)
@@ -515,7 +594,7 @@ LaunchedEffect(Unit) {
     }
 
     val update = pendingUpdate
-    if (update != null) {
+    if (update != null && startupPromptsReady && !isIntroAnimationShowing) {
         AlertDialog(
             onDismissRequest = { pendingUpdate = null },
             title = { Text("New Update Available") },
@@ -537,53 +616,91 @@ LaunchedEffect(Unit) {
         )
     }
 
-    if (currentUser == null || isRegistering) {
+    if (currentUser == null || isRegistering || authExitPending) {
         val currentIsRegistering = isRegistering
+        LaunchedEffect(Unit) {
+            cameFromAuth = true
+            authExitPending = true
+        }
         // Which auth screen is showing, and the email shared between them so it
         // carries over when the user switches Sign In <-> Register.
         var showRegister by rememberSaveable { mutableStateOf(false) }
         var authEmail by rememberSaveable { mutableStateOf("") }
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (showRegister) {
-                RegisterScreen(
-                    initialEmail = authEmail,
-                    onEmailChange = { authEmail = it },
-                    onLoginSuccess = {
-                        if (currentIsRegistering) {
-                            isRegistering = false
-                        }
-                    },
-                    onShowNotification = { msg, type -> showNotification(msg, type) },
-                    onRegisteringStart = { isRegistering = true },
-                    onRegisteringFinished = { isRegistering = false },
-                    onNavigateToSignIn = { showRegister = false }
+        var authIntroPlayed by rememberSaveable { mutableStateOf(false) }
+
+        // Once signed in, the auth screen zooms forward and dissolves while the greeting fades in
+        // where WelcomeReveal draws it, so the hand-off has no visible cut. A sign-in the auth flow
+        // takes back (unverified email, a Resend) snaps the screen straight back.
+        val signedIn = currentUser != null && !isRegistering
+        val reduceMotion = rememberReduceMotion()
+        val authExit = remember { Animatable(0f) }
+        LaunchedEffect(signedIn) {
+            if (signedIn) {
+                authExit.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = motionDuration(AUTH_EXIT_MS, reduceMotion),
+                        easing = FastOutLinearInEasing
+                    )
                 )
+                authExitPending = false
             } else {
-                LoginScreen(
-                    initialEmail = authEmail,
-                    onEmailChange = { authEmail = it },
-                    onLoginSuccess = {
-                        if (currentIsRegistering) {
-                            isRegistering = false
-                        }
-                    },
-                    onShowNotification = { msg, type -> showNotification(msg, type) },
-                    onNavigateToRegister = { emailValue ->
-                        authEmail = emailValue
-                        showRegister = true
+                authExit.snapTo(0f)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = authExit.value
+                        alpha = 1f - p
+                        val zoom = 1f + AUTH_EXIT_ZOOM * p
+                        scaleX = zoom
+                        scaleY = zoom
                     }
-                )
+            ) {
+                ProvideAuthIntro(played = authIntroPlayed, markPlayed = { authIntroPlayed = true }) {
+                    AuthFlowScreen(
+                        showRegister = showRegister,
+                        authEmail = authEmail,
+                        onEmailChange = { authEmail = it },
+                        onShowRegisterChange = { showRegister = it },
+                        onLoginSuccess = {
+                            if (currentIsRegistering) {
+                                isRegistering = false
+                            }
+                        },
+                        onShowNotification = { msg, type -> showNotification(msg, type) },
+                        onAuthFlowStart = { isRegistering = true },
+                        onAuthFlowFinished = { isRegistering = false }
+                    )
+                }
+
+                // Notification overlay is also needed here — the auth screen returns
+                // early, before the main content's notification banner is composed,
+                // so without this, the auth screens' messages (validation errors,
+                // "email sent", etc.) would be set but never displayed.
+                if (launchRevealPlayed) {
+                    AppNotificationHost(
+                        notification = currentNotification,
+                        onDismiss = ::dismissNotification,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+
+                if (!launchRevealPlayed) {
+                    AppLaunchReveal(onFinished = { launchRevealPlayed = true })
+                }
             }
 
-            // Notification overlay is also needed here — the auth screen returns
-            // early, before the main content's notification banner is composed,
-            // so without this, the auth screens' messages (validation errors,
-            // "email sent", etc.) would be set but never displayed.
-            AppNotificationHost(
-                notification = currentNotification,
-                onDismiss = ::dismissNotification,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+            if (signedIn) {
+                WelcomeGreetingLead(name = welcomeName, progress = { authExit.value })
+            }
         }
         return
     }
@@ -749,9 +866,6 @@ LaunchedEffect(Unit) {
     val regularDeleted by remember { derivedStateOf { deletedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } } }
     val regularUpdated by remember { derivedStateOf { updatedHistory.filter { it.purpose != "Lending" && it.purpose != "Borrowing" } } }
 
-    val isBiometricAuthenticated by viewModel.isBiometricAuthenticated.collectAsStateWithLifecycle()
-    val needsBiometric = aiPrefs.isBiometricEnabled
-
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (aiPrefs.isBiometricEnabled) {
             viewModel.setBiometricAuthenticated(false)
@@ -766,9 +880,10 @@ LaunchedEffect(Unit) {
         }
     }
 
-    // Notification permission prompt, deferred until after Privacy Policy is accepted
-    LaunchedEffect(currentUser, aiPrefs.hasAcceptedPrivacyPolicy) {
-        if (currentUser != null && aiPrefs.hasAcceptedPrivacyPolicy) {
+    // Notification permission prompt, deferred until after animations, the 15s settle window,
+    // and Privacy Policy acceptance.
+    LaunchedEffect(currentUser, aiPrefs.hasAcceptedPrivacyPolicy, startupPromptsReady, isIntroAnimationShowing) {
+        if (currentUser != null && aiPrefs.hasAcceptedPrivacyPolicy && startupPromptsReady && !isIntroAnimationShowing) {
             delay(500) // slight delay so it doesn't overlap jarringly
             (context as? MainActivity)?.checkNotificationPermission()
         }
@@ -780,9 +895,18 @@ LaunchedEffect(Unit) {
     // The delay lets DataStore emit the real prefs first, and asking it in SETTINGS
     // makes it less intrusive at startup.
     var showEnableBiometricPrompt by remember { mutableStateOf(false) }
-    LaunchedEffect(currentUser, aiPrefs.isBiometricEnabled, aiPrefs.hasPromptedBiometric, pendingUpdate, activeView) {
+    LaunchedEffect(
+        currentUser,
+        aiPrefs.isBiometricEnabled,
+        aiPrefs.hasPromptedBiometric,
+        pendingUpdate,
+        activeView,
+        startupPromptsReady,
+        isIntroAnimationShowing
+    ) {
         if (currentUser != null && !aiPrefs.isBiometricEnabled &&
             !aiPrefs.hasPromptedBiometric && pendingUpdate == null &&
+            startupPromptsReady && !isIntroAnimationShowing &&
             activeView == ActiveView.SETTINGS &&
             (context as? MainActivity)?.canAuthenticate() == true
         ) {
@@ -996,6 +1120,7 @@ LaunchedEffect(Unit) {
             goBackMajor()
         }
     }
+    val reduceMotion = rememberReduceMotion()
     // Drives the screen-switch AnimatedContent. Seekable so the back gesture can scrub it: while the
     // finger moves, the screen back leads to slides in behind the current one (predictive back).
     val screenTransitionState = remember { SeekableTransitionState(activeView) }
@@ -1141,7 +1266,7 @@ LaunchedEffect(Unit) {
                     ) {
                         val fabItem1Progress by animateFloatAsState(
                             targetValue = if (showFabMenu) 1f else 0f,
-                            animationSpec = spring(
+                            animationSpec = if (reduceMotion) tween(0) else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = if (showFabMenu) Spring.StiffnessLow else Spring.StiffnessMedium
                             ),
@@ -1149,7 +1274,7 @@ LaunchedEffect(Unit) {
                         )
                         val fabItem2Progress by animateFloatAsState(
                             targetValue = if (showFabMenu) 1f else 0f,
-                            animationSpec = spring(
+                            animationSpec = if (reduceMotion) tween(0) else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = if (showFabMenu) Spring.StiffnessMediumLow else Spring.StiffnessLow
                             ),
@@ -1157,7 +1282,7 @@ LaunchedEffect(Unit) {
                         )
                         val fabItem3Progress by animateFloatAsState(
                             targetValue = if (showFabMenu) 1f else 0f,
-                            animationSpec = spring(
+                            animationSpec = if (reduceMotion) tween(0) else spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = if (showFabMenu) Spring.StiffnessMedium else Spring.StiffnessVeryLow
                             ),
@@ -1166,8 +1291,10 @@ LaunchedEffect(Unit) {
 
                         AnimatedVisibility(
                             visible = showFabMenu,
-                            enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.4f, transformOrigin = TransformOrigin(1f, 1f)),
-                            exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.4f, transformOrigin = TransformOrigin(1f, 1f))
+                            enter = fadeIn(animationSpec = tween(motionDuration(180, reduceMotion))) +
+                                scaleIn(initialScale = 0.4f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = tween(motionDuration(180, reduceMotion))),
+                            exit = fadeOut(animationSpec = tween(motionDuration(140, reduceMotion))) +
+                                scaleOut(targetScale = 0.4f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = tween(motionDuration(140, reduceMotion)))
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.End,
@@ -1298,22 +1425,22 @@ LaunchedEffect(Unit) {
 
                         val fabRotation by animateFloatAsState(
                             targetValue = if (showFabMenu) 135f else 0f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
                             label = "fab_rotation"
                         )
                         val fabBgColor by animateColorAsState(
                             targetValue = if (showFabMenu) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.primary,
-                            animationSpec = tween(200),
+                            animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
                             label = "fab_bg_color"
                         )
                         val fabContentColor by animateColorAsState(
                             targetValue = if (showFabMenu) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
-                            animationSpec = tween(200),
+                            animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
                             label = "fab_content_color"
                         )
                         val fabCornerRadius by animateDpAsState(
                             targetValue = if (showFabMenu) 28.dp else 16.dp,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
                             label = "fab_corner_radius"
                         )
 
@@ -1405,7 +1532,16 @@ LaunchedEffect(Unit) {
                     isRefreshing = isRefreshing,
                     onRefresh = { viewModel.refreshData() }
                 ) {
-                    if (isLoading && canPullToRefresh) {
+                    val showSkeleton = isLoading && canPullToRefresh
+                    AnimatedContent(
+                        targetState = showSkeleton,
+                        transitionSpec = {
+                            fadeIn(tween(motionDuration(MotionDuration.MEDIUM, reduceMotion), easing = MotionEasing)) togetherWith
+                                fadeOut(tween(motionDuration(MotionDuration.MEDIUM, reduceMotion), easing = MotionEasing))
+                        },
+                        label = "loading_skeleton_fade"
+                    ) { loading ->
+                    if (loading) {
                         com.alpha.spendtracker.ui.components.DashboardSkeleton()
                     } else {
                         // Hosts the edit morph: a log row grows into ADD_SPEND and shrinks back. Its bounds
@@ -1417,20 +1553,29 @@ LaunchedEffect(Unit) {
                         if (spendMorph.morphsBetween(initialState, targetState, ActiveView.ADD_SPEND)) {
                             // The row-to-editor pair: a cross-fade, so a slide doesn't fight the morph.
                             spendMorphContentTransform()
+                        } else if (reduceMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         } else {
                         // Shared-axis style: a subtle slide along X + fade. Direction follows the
                         // enum ordinal so moving "forward" slides in from the right, "back" from
                         // the left. The incoming screen enters from one side while the outgoing one
                         // exits to the other, giving navigation a spatial feel.
                         val forward = targetState.ordinal >= initialState.ordinal
-                        // Slide ~30% of the screen width so it reads as motion without a full swipe.
-                        val enter = slideInHorizontally(animationSpec = tween(280)) { fullWidth ->
-                            if (forward) fullWidth / 3 else -fullWidth / 3
-                        } + fadeIn(tween(280))
-                        val exit = slideOutHorizontally(animationSpec = tween(250)) { fullWidth ->
-                            if (forward) -fullWidth / 3 else fullWidth / 3
-                        } + fadeOut(tween(200))
-                        enter togetherWith exit
+                        val slideDur = 380
+                        val fadeOutDur = 160
+                        val fadeInDur = 280
+                        val fadeInDelay = 80
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(slideDur, easing = MotionEasing)
+                        ) { fullWidth ->
+                            if (forward) fullWidth / 8 else -fullWidth / 8
+                        } + fadeIn(tween(fadeInDur, delayMillis = fadeInDelay, easing = MotionEasing))
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(slideDur, easing = MotionEasing)
+                        ) { fullWidth ->
+                            if (forward) -fullWidth / 8 else fullWidth / 8
+                        } + fadeOut(tween(fadeOutDur, easing = MotionEasing))
+                        (enter togetherWith exit).using(androidx.compose.animation.SizeTransform(clip = false))
                         }
                     },
                 ) { view ->
@@ -1482,7 +1627,7 @@ LaunchedEffect(Unit) {
                                 activeView = ActiveView.ADD_SPEND
                             },
                             onDeleteSpend = { spend -> deleteSpendWithUndo(spend) },
-                            wrappedBanner = wrappedBanner,
+                            wrappedBanner = if (startupPromptsReady) wrappedBanner else null,
                             currency = aiPrefs.defaultCurrency,
                             monthlyBudget = aiPrefs.monthlyBudget,
                             monthlySpent = currentMonthSpent,
@@ -1868,8 +2013,9 @@ LaunchedEffect(Unit) {
                     } // SpendEditMorphProvider
                 }
                 } // SharedTransitionLayout
-                }
-                }
+                } // else (not loading)
+                } // AnimatedContent (loading_skeleton_fade)
+                } // RefreshWrapper
                 }
 
                 FabOverlay(visible = showFabMenu, onClick = { showFabMenu = false })
@@ -1878,13 +2024,19 @@ LaunchedEffect(Unit) {
                 // persistent bar rather than a 3-second toast. Deliberately non-alarming: the
                 // user's data is safe locally, it just isn't mirrored yet.
                 val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
-                SyncDegradedOverlay(visible = syncStatus.isDegraded, status = syncStatus, modifier = Modifier.align(Alignment.BottomCenter))
-
-                AppNotificationHost(
-                    notification = currentNotification,
-                    onDismiss = ::dismissNotification,
-                    modifier = Modifier.align(Alignment.TopCenter)
+                SyncDegradedOverlay(
+                    visible = syncStatus.isDegraded && startupPromptsReady && !isIntroAnimationShowing,
+                    status = syncStatus,
+                    modifier = Modifier.align(Alignment.BottomCenter)
                 )
+
+                if (!isIntroAnimationShowing) {
+                    AppNotificationHost(
+                        notification = currentNotification,
+                        onDismiss = ::dismissNotification,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
             }
         }
     }
@@ -2086,8 +2238,9 @@ LaunchedEffect(Unit) {
             )
         }
 
-        // Post-login mandatory Privacy Policy & Cloud Encryption Opt-In / Opt-Out consent
-        if (currentUser != null && !aiPrefs.hasAcceptedPrivacyPolicy && pendingUpdate == null) {
+        // Post-login mandatory Privacy Policy & Cloud Encryption Opt-In / Opt-Out consent.
+        // Waits until intro animations finish and the calm 15s settle delay has elapsed.
+        if (currentUser != null && !aiPrefs.hasAcceptedPrivacyPolicy && pendingUpdate == null && startupPromptsReady && !isIntroAnimationShowing) {
             PrivacyPolicyDialog(
                 isE2eEncryptionEnabled = aiPrefs.isE2eEncryptionEnabled,
                 onToggleE2eEncryption = { optIn ->
@@ -2137,6 +2290,20 @@ LaunchedEffect(Unit) {
             )
         }
 
+        if (cameFromAuth) {
+            WelcomeReveal(
+                name = welcomeName,
+                onFinished = { cameFromAuth = false }
+            )
+        } else if (!launchRevealPlayed) {
+            if (needsBiometric && !isBiometricAuthenticated) {
+                // Don't compete with the system biometric prompt on cold start.
+                LaunchedEffect(Unit) { launchRevealPlayed = true }
+            } else {
+                AppLaunchReveal(onFinished = { launchRevealPlayed = true })
+            }
+        }
+
         if (needsBiometric && !isBiometricAuthenticated) {
             LockedOverlay {
                 (context as? MainActivity)?.showBiometricPrompt {
@@ -2184,10 +2351,13 @@ private fun SyncDegradedBar(status: SyncStatus) {
 
 @Composable
 private fun SyncDegradedOverlay(visible: Boolean, status: SyncStatus, modifier: Modifier = Modifier) {
+    val reduceMotion = rememberReduceMotion()
     AnimatedVisibility(
         visible = visible,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
+        enter = expandVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+            fadeIn(tween(motionDuration(MotionDuration.SHORT, reduceMotion))),
+        exit = shrinkVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+            fadeOut(tween(motionDuration(MotionDuration.SHORT, reduceMotion))),
         modifier = modifier
     ) {
         SyncDegradedBar(status)
@@ -2235,10 +2405,11 @@ private fun KeepSubscribed(vararg flows: StateFlow<*>) {
 
 @Composable
 private fun FabOverlay(visible: Boolean, onClick: () -> Unit) {
+    val reduceMotion = rememberReduceMotion()
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(200)),
-        exit = fadeOut(animationSpec = tween(200))
+        enter = fadeIn(animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion))),
+        exit = fadeOut(animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)))
     ) {
         Box(
             modifier = Modifier

@@ -166,6 +166,8 @@
     <!-- Auth / Login / Register -->
     <string name="login_title">సైన్ ఇన్</string>
     <string name="login_subtitle">తిరిగి స్వాగతం! దయచేసి మీ వివరాలను నమోదు చేయండి.</string>
+    <string name="auth_welcome">స్వాగతం</string>
+    <string name="auth_welcome_named">స్వాగతం, %1$s</string>
     <string name="register_title">ఖాతాను సృష్టించండి</string>
     <string name="register_subtitle">మీ ఆర్థిక వ్యవహారాలను సులభంగా ట్రాక్ చేయడానికి సైన్ అప్ చేయండి.</string>
     <string name="email">ఈమెయిల్</string>

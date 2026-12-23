@@ -7,7 +7,6 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDp
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.alpha.spendtracker.data.Spend
+import com.alpha.spendtracker.ui.theme.MotionEasing
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 
@@ -223,7 +223,7 @@ fun Modifier.spendEditorMorph(): Modifier {
     val key = scope.state.active ?: return this
     // Row corners while small, square once it fills the screen; driven by the same (seekable) transition.
     val corner = scope.animatedScope.transition.animateDp(
-        transitionSpec = { tween(MORPH_BOUNDS_MS, easing = FastOutSlowInEasing) },
+        transitionSpec = { tween(MORPH_BOUNDS_MS, easing = MotionEasing) },
         label = "spend-editor-corner",
     ) { if (it == EnterExitState.Visible) 0.dp else Radius.md }
     val shape = remember(corner) { AnimatedCornerShape(corner) }
@@ -243,11 +243,11 @@ fun Modifier.spendEditorMorph(): Modifier {
     }
 }
 
-private const val MORPH_BOUNDS_MS = 350
-private const val MORPH_FADE_MS = 250
+private const val MORPH_BOUNDS_MS = 420
+private const val MORPH_FADE_MS = 280
 
 private val MorphBoundsTransform = BoundsTransform { _, _ ->
-    tween(MORPH_BOUNDS_MS, easing = FastOutSlowInEasing)
+    tween(MORPH_BOUNDS_MS, easing = MotionEasing)
 }
 
 // Scale, not remeasure: each side keeps its own settled layout and is scaled to the animated width and

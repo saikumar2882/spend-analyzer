@@ -1,6 +1,7 @@
 package com.alpha.spendtracker.ui.screens
 
 import android.util.Patterns
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,28 +31,36 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
 import com.alpha.spendtracker.R
+import com.alpha.spendtracker.ui.components.AuthStatus
 import com.alpha.spendtracker.ui.components.NotificationType
 import com.alpha.spendtracker.ui.components.PrivacyPolicyDialog
+import com.alpha.spendtracker.ui.components.authShakeOnError
+import com.alpha.spendtracker.ui.theme.rememberPressScale
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import kotlinx.coroutines.delay
 
 @Composable
 fun LoginScreen(
@@ -62,10 +70,43 @@ fun LoginScreen(
     onShowNotification: (String, NotificationType) -> Unit,
     onNavigateToRegister: (String) -> Unit = {}
 ) {
+    var authStatus by remember { mutableStateOf<AuthStatus>(AuthStatus.Idle) }
+    AuthScaffold(
+        title = stringResource(R.string.login_title),
+        subtitle = stringResource(R.string.login_subtitle),
+        isRegister = false,
+        isBusy = authStatus.isBusy,
+        footer = {}
+    ) {
+        LoginFormContent(
+            initialEmail = initialEmail,
+            onEmailChange = onEmailChange,
+            onLoginSuccess = onLoginSuccess,
+            onShowNotification = onShowNotification,
+            onBusyStatusChange = { authStatus = it },
+            onNavigateToRegister = onNavigateToRegister
+        )
+    }
+}
+
+@Composable
+fun LoginFormContent(
+    initialEmail: String = "",
+    onEmailChange: (String) -> Unit = {},
+    onLoginSuccess: () -> Unit,
+    onShowNotification: (String, NotificationType) -> Unit,
+    onSigningInStart: () -> Unit = {},
+    onSigningInFinished: () -> Unit = {},
+    onBusyStatusChange: (AuthStatus) -> Unit = {},
+    onNavigateToRegister: (String) -> Unit = {}
+) {
+    val reduceMotion = rememberReduceMotion()
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
+    var authStatus by remember { mutableStateOf<AuthStatus>(AuthStatus.Idle) }
+    var pendingVerifiedLogin by remember { mutableStateOf(false) }
+    var errorShakeKey by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var isSendingReset by remember { mutableStateOf(false) }
@@ -79,6 +120,22 @@ fun LoginScreen(
     var passwordTouched by remember { mutableStateOf(false) }
 
     val auth = remember { FirebaseAuth.getInstance() }
+    val isLoading = authStatus.isBusy
+    val fieldAlpha = rememberAuthFieldAlpha(isLoading)
+
+    fun updateStatus(next: AuthStatus) {
+        authStatus = next
+        onBusyStatusChange(next)
+    }
+
+    LaunchedEffect(pendingVerifiedLogin) {
+        if (!pendingVerifiedLogin) return@LaunchedEffect
+        if (!reduceMotion) delay(480L)
+        pendingVerifiedLogin = false
+        onSigningInFinished()
+        onShowNotification("Login successful!", NotificationType.SUCCESS)
+        onLoginSuccess()
+    }
 
     fun isValidEmail(value: String): Boolean = Patterns.EMAIL_ADDRESS.matcher(value).matches()
 
@@ -90,24 +147,35 @@ fun LoginScreen(
             onLoginSuccess()
         },
         onError = { msg ->
+            errorShakeKey++
             onShowNotification(msg, NotificationType.ERROR)
             errorMessage = msg
-        }
+        },
+        onStatusChange = { updateStatus(it) }
     )
 
     val signInAction: () -> Unit = {
         if (!isValidEmail(email) || password.isEmpty()) {
             emailTouched = true
             passwordTouched = true
+            errorShakeKey++
             val msg = if (!isValidEmail(email)) "Enter a valid email address." else "Enter your password."
             onShowNotification(msg, NotificationType.ERROR)
             errorMessage = msg
         } else {
-            isLoading = true
+            onSigningInStart()
+            updateStatus(
+                AuthStatus.Working(
+                    title = "Signing you in...",
+                    subtitle = "Checking your credentials"
+                )
+            )
             auth.signInWithEmailAndPassword(email, password)
                 .addOnCompleteListener { signInTask ->
                     if (!signInTask.isSuccessful) {
-                        isLoading = false
+                        updateStatus(AuthStatus.Idle)
+                        onSigningInFinished()
+                        errorShakeKey++
                         when (val ex = signInTask.exception) {
                             is FirebaseAuthInvalidUserException -> {
                                 // ERROR_USER_NOT_FOUND / ERROR_USER_DISABLED
@@ -134,23 +202,38 @@ fun LoginScreen(
                         }
                         return@addOnCompleteListener
                     }
+                    updateStatus(
+                        AuthStatus.Working(
+                            title = "Checking verification...",
+                            subtitle = "Confirming your email status"
+                        )
+                    )
                     auth.currentUser?.reload()?.addOnCompleteListener { reloadTask ->
-                        isLoading = false
                         val verified = auth.currentUser?.isEmailVerified == true
                         if (verified) {
-                            onShowNotification("Login successful!", NotificationType.SUCCESS)
-                            onLoginSuccess()
+                            updateStatus(
+                                AuthStatus.Success(
+                                    title = "Verified!",
+                                    subtitle = "Opening Spendly..."
+                                )
+                            )
+                            pendingVerifiedLogin = true
                         } else if (reloadTask.isSuccessful) {
-                            // Sign back out so MainActivity keeps showing the auth screen
-                            // (and this dialog) instead of dropping straight to the Dashboard.
+                            // Sign back out, and keep holding the auth screen until the dialog
+                            // closes: its "I've Verified" and "Resend" sign in again, and without
+                            // the hold each of those would drop to the Dashboard and destroy it.
                             auth.signOut()
+                            updateStatus(AuthStatus.Idle)
                             showVerification = true
                             onShowNotification("Please verify your email.", NotificationType.INFO)
                         } else {
                             val msg = "Sign-in successful, but couldn't verify email status: ${reloadTask.exception?.message}"
+                            auth.signOut()
+                            updateStatus(AuthStatus.Idle)
+                            onSigningInFinished()
+                            errorShakeKey++
                             onShowNotification(msg, NotificationType.ERROR)
                             errorMessage = msg
-                            auth.signOut()
                         }
                     }
                 }
@@ -242,10 +325,14 @@ fun LoginScreen(
             password = password,
             onVerified = {
                 showVerification = false
+                onSigningInFinished()
                 onShowNotification("Login successful!", NotificationType.SUCCESS)
                 onLoginSuccess()
             },
-            onDismiss = { showVerification = false }
+            onDismiss = {
+                showVerification = false
+                onSigningInFinished()
+            }
         )
     }
 
@@ -258,151 +345,133 @@ fun LoginScreen(
         )
     }
 
-    AuthScaffold(
-        title = stringResource(R.string.login_title),
-        subtitle = stringResource(R.string.login_subtitle),
-        footer = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.dont_have_account),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(
-                        onClick = { onNavigateToRegister(email) },
-                        enabled = !isLoading,
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .authShakeOnError(errorShakeKey),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = fieldAlpha }
+        ) {
+            TextField(
+                value = email,
+                onValueChange = {
+                    email = it
+                    emailTouched = true
+                    onEmailChange(it)
+                },
+                enabled = !isLoading,
+                label = { Text(stringResource(R.string.email)) },
+                leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                isError = emailError,
+                colors = textFieldColors,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next
+                ),
+                supportingText = if (emailError) {
+                    { Text("Please enter a valid email address") }
+                } else null
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            TextField(
+                value = password,
+                onValueChange = {
+                    password = it
+                    passwordTouched = true
+                },
+                enabled = !isLoading,
+                label = { Text(stringResource(R.string.password)) },
+                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                trailingIcon = {
+                    IconButton(
+                        onClick = { passwordVisible = !passwordVisible },
+                        enabled = !isLoading
                     ) {
-                        Text(
-                            stringResource(R.string.sign_up),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = null
                         )
                     }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = textFieldColors
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (isSendingReset) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
                 TextButton(
-                    onClick = { showPrivacyPolicy = true },
-                    enabled = !isLoading,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    onClick = {
+                        if (!isValidEmail(email)) {
+                            emailTouched = true
+                            errorShakeKey++
+                            val msg = "Enter a valid email address to receive a reset link."
+                            onShowNotification(msg, NotificationType.ERROR)
+                            errorMessage = msg
+                            return@TextButton
+                        }
+                        isSendingReset = true
+                        auth.sendPasswordResetEmail(email)
+                            .addOnCompleteListener { task ->
+                                isSendingReset = false
+                                if (task.isSuccessful) {
+                                    onShowNotification("A password reset link has been sent to $email.", NotificationType.SUCCESS)
+                                    infoMessage = "A password reset link has been sent to $email. Please check your inbox (and spam folder)."
+                                } else {
+                                    errorShakeKey++
+                                    val msg = task.exception?.message ?: "Could not send reset email. Please try again."
+                                    onShowNotification(msg, NotificationType.ERROR)
+                                    errorMessage = msg
+                                }
+                            }
+                    },
+                    enabled = !isSendingReset && !isLoading,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Text(
-                        "Privacy Policy",
-                        style = MaterialTheme.typography.bodySmall
+                        stringResource(R.string.forgot_password),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
-            }
-        }
-    ) {
-        TextField(
-            value = email,
-            onValueChange = {
-                email = it
-                emailTouched = true
-                onEmailChange(it)
-            },
-            label = { Text(stringResource(R.string.email)) },
-            leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            isError = emailError,
-            colors = textFieldColors,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next
-            ),
-            supportingText = if (emailError) {
-                { Text("Please enter a valid email address") }
-            } else null
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        TextField(
-            value = password,
-            onValueChange = {
-                password = it
-                passwordTouched = true
-            },
-            label = { Text(stringResource(R.string.password)) },
-            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = null
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            colors = textFieldColors
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            if (isSendingReset) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            TextButton(
-                onClick = {
-                    if (!isValidEmail(email)) {
-                        emailTouched = true
-                        val msg = "Enter a valid email address to receive a reset link."
-                        onShowNotification(msg, NotificationType.ERROR)
-                        errorMessage = msg
-                        return@TextButton
-                    }
-                    isSendingReset = true
-                    auth.sendPasswordResetEmail(email)
-                        .addOnCompleteListener { task ->
-                            isSendingReset = false
-                            if (task.isSuccessful) {
-                                onShowNotification("A password reset link has been sent to $email.", NotificationType.SUCCESS)
-                                infoMessage = "A password reset link has been sent to $email. Please check your inbox (and spam folder)."
-                            } else {
-                                val msg = task.exception?.message ?: "Could not send reset email. Please try again."
-                                onShowNotification(msg, NotificationType.ERROR)
-                                errorMessage = msg
-                            }
-                        }
-                },
-                enabled = !isSendingReset && !isLoading,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text(
-                    stringResource(R.string.forgot_password),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                )
             }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (isLoading) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        } else {
+        AuthActions(status = authStatus) {
+            val signInInteraction = remember { MutableInteractionSource() }
+            val signInScale = rememberPressScale(signInInteraction, pressedScale = 0.97f)
             Button(
                 onClick = signInAction,
+                interactionSource = signInInteraction,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 54.dp),
+                    .heightIn(min = 54.dp)
+                    .scale(signInScale),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -440,6 +509,40 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             GoogleButton(text = "Continue with Google", onClick = onGoogleSignIn)
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = stringResource(R.string.dont_have_account),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(
+                onClick = { onNavigateToRegister(email) },
+                enabled = !isLoading,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(
+                    stringResource(R.string.sign_up),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        TextButton(
+            onClick = { showPrivacyPolicy = true },
+            enabled = !isLoading,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        ) {
+            Text(
+                "Privacy Policy",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

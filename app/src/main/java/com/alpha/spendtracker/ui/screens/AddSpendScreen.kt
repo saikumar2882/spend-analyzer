@@ -5,6 +5,18 @@
 package com.alpha.spendtracker.ui.screens
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import com.alpha.spendtracker.ui.theme.MotionDuration
+import com.alpha.spendtracker.ui.theme.motionDuration
+import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -505,7 +517,14 @@ fun AddSpendScreen(
                         onAddNew = { addingCategory = true },
                         addNewSelected = addingCategory
                     )
-                    if (addingCategory) {
+                    val reduceMotion = rememberReduceMotion()
+                    AnimatedVisibility(
+                        visible = addingCategory,
+                        enter = expandVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+                            fadeIn(tween(motionDuration(MotionDuration.SHORT, reduceMotion))),
+                        exit = shrinkVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+                            fadeOut(tween(motionDuration(MotionDuration.SHORT, reduceMotion)))
+                    ) {
                         OutlinedTextField(
                             value = newCategoryInput,
                             onValueChange = {
@@ -791,7 +810,14 @@ private fun AmountInputCard(
                     ),
                     modifier = Modifier.weight(1f).focusRequester(focusRequester)
                 )
-                if (amount.isNotBlank()) {
+                val reduceMotion = rememberReduceMotion()
+                AnimatedVisibility(
+                    visible = amount.isNotBlank(),
+                    enter = fadeIn(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+                        scaleIn(initialScale = 0.7f, animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion))),
+                    exit = fadeOut(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
+                        scaleOut(targetScale = 0.7f, animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)))
+                ) {
                     IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Rounded.Clear,
@@ -802,13 +828,22 @@ private fun AmountInputCard(
                     }
                 }
             }
-            if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.error
-                )
+            val reduceMotionErr = rememberReduceMotion()
+            AnimatedVisibility(
+                visible = errorMessage != null,
+                enter = expandVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotionErr))) +
+                    fadeIn(tween(motionDuration(MotionDuration.SHORT, reduceMotionErr))),
+                exit = shrinkVertically(tween(motionDuration(MotionDuration.SHORT, reduceMotionErr))) +
+                    fadeOut(tween(motionDuration(MotionDuration.SHORT, reduceMotionErr)))
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }
@@ -881,14 +916,32 @@ private fun RowScope.DateChip(
     icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
+    val reduceMotion = rememberReduceMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "date_chip_bg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "date_chip_fg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "date_chip_icon"
+    )
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(12.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainer,
+        color = bgColor,
         border = null,
         modifier = Modifier
             .weight(weight)
@@ -907,8 +960,7 @@ private fun RowScope.DateChip(
                         imageVector = icon,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                               else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = iconColor
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -918,8 +970,7 @@ private fun RowScope.DateChip(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.sp
                     ),
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
+                    color = fgColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

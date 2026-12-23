@@ -140,6 +140,7 @@ dependencies {
   implementation(libs.androidx.appfunctions.service)
   ksp(libs.androidx.appfunctions.compiler)
   implementation(libs.androidx.core.splashscreen)
+  implementation(libs.lottie.compose)
   // Installs the app's Baseline Profile (and the ones bundled in Compose and other AndroidX
   // libraries) on sideloaded installs too; Play does this itself, GitHub APKs need this library.
   implementation(libs.androidx.profileinstaller)

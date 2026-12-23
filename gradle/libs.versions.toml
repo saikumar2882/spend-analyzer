@@ -46,6 +46,7 @@ mlkitGenaiSchemaCompiler = "1.0.0-alpha1"
 appfunctions = "1.0.0-alpha09"
 paging = "3.3.6"
 splashScreen = "1.0.1"
+lottieCompose = "6.7.1"
 # Baseline Profiles. The androidx.baselineprofile Gradle plugin and benchmark-macro-junit4 are
 # released together and must share a version (1.5.0 is the first stable line that supports AGP 9).
 benchmark = "1.5.0"
@@ -115,6 +116,7 @@ firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashly
 play-app-update = { group = "com.google.android.play", name = "app-update", version.ref = "playCore" }
 play-app-update-ktx = { group = "com.google.android.play", name = "app-update-ktx", version.ref = "playCore" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashScreen" }
+lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottieCompose" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 generativeai = { group = "com.google.ai.client.generativeai", name = "generativeai", version.ref = "generativeai" }
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }

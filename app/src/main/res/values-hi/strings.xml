@@ -167,6 +167,8 @@
     <!-- Auth / Login / Register -->
     <string name="login_title">साइन इन करें</string>
     <string name="login_subtitle">वापसी पर स्वागत है! कृपया अपना विवरण दर्ज करें।</string>
+    <string name="auth_welcome">स्वागत है</string>
+    <string name="auth_welcome_named">स्वागत है, %1$s</string>
     <string name="register_title">खाता बनाएं</string>
     <string name="register_subtitle">आसानी से अपने वित्त को ट्रैक करने के लिए साइन अप करें।</string>
     <string name="email">ईमेल</string>
