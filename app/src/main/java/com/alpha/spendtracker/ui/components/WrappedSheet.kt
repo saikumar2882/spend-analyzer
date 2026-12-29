@@ -166,6 +166,7 @@ fun WrappedSheet(
             // translucent) and drawn back unchanged, so the shared image matches the screen.
             Box(
                 modifier = Modifier
+                    .interactiveFoilTilt()
                     .drawWithContent {
                         cardLayer.record { this@drawWithContent.drawContent() }
                         drawLayer(cardLayer)

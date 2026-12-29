@@ -42,6 +42,7 @@ fun VoiceInputOverlay(
     var transcript by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(true) }
     var soundLevel by remember { mutableFloatStateOf(0f) }
+    var voicePitch by remember { mutableFloatStateOf(0f) }
     var speechErrorMessage by remember { mutableStateOf<String?>(null) }
 
     fun createListener(): VoiceListener = object : VoiceListener {
@@ -78,8 +79,16 @@ fun VoiceInputOverlay(
             soundLevel = level
         }
 
+        override fun onPitchChanged(pitch: Float) {
+            voicePitch = pitch
+        }
+
         override fun onListeningStateChanged(active: Boolean) {
             isListening = active
+            if (!active) {
+                soundLevel = 0f
+                voicePitch = 0f
+            }
         }
     }
 
@@ -88,6 +97,7 @@ fun VoiceInputOverlay(
         isListening = true
         speechErrorMessage = null
         soundLevel = 0f
+        voicePitch = 0f
         transcript = ""
 
         // Start listening fresh without the previous text when language changes.
@@ -98,32 +108,37 @@ fun VoiceInputOverlay(
         }
     }
 
-    // Pulsing base animation for the mic
+    // Subtle idle armed breathing for the mic ring; strong expansion only when speaking.
     val infiniteTransition = rememberInfiniteTransition(label = "mic_pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.18f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
+            animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
     )
     val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.08f,
+        initialValue = 0.14f,
+        targetValue = 0.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
+            animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_alpha"
     )
 
-    // Dynamic scale driven by speech audio level (0.0 .. 1.0)
+    // Dynamic scale & alpha driven directly by gated speech volume (0.0 .. 1.0)
     val dynamicAudioScale by animateFloatAsState(
-        targetValue = 1f + (soundLevel * 0.4f),
-        animationSpec = tween(100, easing = LinearEasing),
+        targetValue = 1f + (soundLevel * 0.45f),
+        animationSpec = tween(80, easing = FastOutSlowInEasing),
         label = "audio_level_scale"
+    )
+    val dynamicAudioAlpha by animateFloatAsState(
+        targetValue = (pulseAlpha + soundLevel * 0.28f).coerceIn(0f, 0.42f),
+        animationSpec = tween(90, easing = FastOutSlowInEasing),
+        label = "audio_level_alpha"
     )
 
     Surface(
@@ -200,13 +215,13 @@ fun VoiceInputOverlay(
                 modifier = Modifier.size(100.dp)
             ) {
                 if (isListening) {
-                    // Outer pulsing audio aura
+                    // Outer pulsing audio aura (subtle when silent, bright & large when speaking)
                     Box(
                         modifier = Modifier
                             .size(86.dp)
                             .scale(pulseScale * dynamicAudioScale)
                             .background(
-                                MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha),
+                                MaterialTheme.colorScheme.primary.copy(alpha = dynamicAudioAlpha),
                                 CircleShape
                             )
                     )
@@ -223,10 +238,14 @@ fun VoiceInputOverlay(
                         .clickable {
                             if (isListening) {
                                 VoiceInputHelper.stop()
+                                soundLevel = 0f
+                                voicePitch = 0f
                                 isListening = false
                             } else {
                                 isListening = true
                                 speechErrorMessage = null
+                                soundLevel = 0f
+                                voicePitch = 0f
                                 // "Tap mic to keep speaking": extend the transcript, don't replace it.
                                 VoiceInputHelper.startListening(context, selectedLanguage, createListener(), previousText = transcript)
                             }
@@ -241,6 +260,17 @@ fun VoiceInputOverlay(
                     )
                 }
             }
+
+            // Google-style live audio-reactive harmonic voice wave (flat in silence, reactive to volume & pitch)
+            VoiceFluidWave(
+                isActive = isListening,
+                amplitude = soundLevel,
+                pitch = voicePitch,
+                height = 54.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+            )
 
             // Status message & Transcript Text Container
             Box(

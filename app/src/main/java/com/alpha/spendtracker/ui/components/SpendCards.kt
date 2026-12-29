@@ -249,8 +249,9 @@ fun RecentSpendRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
+                val rawAmount = "₹${formatCurrency(spend.amount)}"
                 Text(
-                    text = "₹${formatCurrency(spend.amount)}",
+                    text = if (LocalPrivacyMode.current) maskAmountText(rawAmount) else rawAmount,
                     style = MaterialTheme.typography.titleMedium.asMoney(),
                     color = amountColor,
                     maxLines = 1
@@ -393,8 +394,9 @@ fun HistorySpendCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
+                val rawAmount = "₹${formatCurrency(spend.amount)}"
                 Text(
-                    text = "₹${formatCurrency(spend.amount)}",
+                    text = if (LocalPrivacyMode.current) maskAmountText(rawAmount) else rawAmount,
                     style = MaterialTheme.typography.titleMedium.asMoney(),
                     color = amountColor,
                     maxLines = 1

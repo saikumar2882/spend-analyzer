@@ -203,6 +203,22 @@
     <string name="reset">రీసెట్</string>
     <string name="max">గరిష్టం</string>
     <string name="filter_by_app">యాప్ ద్వారా ఫిల్టర్ చేయండి</string>
+    <string name="filters_title">ఫిల్టర్‌లు</string>
+    <string name="filter_time_period">సమయ వ్యవధి</string>
+    <string name="filter_time_all">అన్ని సమయాలు</string>
+    <string name="filter_time_week">ఈ వారం</string>
+    <string name="filter_time_month">ఈ నెల</string>
+    <string name="filter_time_year">ఈ సంవత్సరం</string>
+    <string name="filter_payment_type">చెల్లింపు రకం</string>
+    <string name="filter_amount_range">మొత్తం పరిధి</string>
+    <string name="filter_clear">క్లియర్</string>
+    <string name="filter_show_one">1 లావాదేవీ చూపించు</string>
+    <string name="filter_show_count">%1$d లావాదేవీలను చూపించు</string>
+    <string name="filter_no_matches">సరిపోయే లావాదేవీలు లేవు</string>
+    <string name="filter_active_count_cd">%1$d సక్రియ ఫిల్టర్‌లు</string>
+    <string name="filter_remove_cd">%1$s ఫిల్టర్ తీసివేయి</string>
+    <string name="history_transaction_count_one">1 లాగ్</string>
+    <string name="history_transaction_count">%1$d లాగ్‌లు</string>
 
     <!-- Recycle Bin & History Trash -->
     <string name="recycle_bin">రీసైకిల్ బిన్</string>
@@ -552,4 +568,21 @@
     <string name="custom_presets_none">ఇంకా ఏదీ జోడించలేదు</string>
     <string name="custom_name_exists">జాబితాలో ఇప్పటికే ఉంది</string>
     <string name="custom_presets_full">జాబితా నిండింది - ముందు ఒకటి తీసివేయండి</string>
+    <string name="privacy_mode_title">గోప్యతా మోడ్</string>
+    <string name="privacy_mode_subtitle">యాప్‌లో ఖర్చు మొత్తాలను దాచండి</string>
+    <string name="privacy_mode_hide_amounts">మొత్తాలను దాచండి</string>
+    <string name="privacy_mode_show_amounts">మొత్తాలను చూపండి</string>
+    <string name="calculator_toggle_cd">కాలిక్యులేటర్ ప్యాడ్ మార్చండి</string>
+    <string name="settings_section_account">ఖాతా &amp; గోప్యత</string>
+    <string name="settings_section_account_subtitle">భద్రత, బయోమెట్రిక్ &amp; గోప్యత</string>
+    <string name="settings_section_ai">AI</string>
+    <string name="settings_section_ai_subtitle">అసిస్టెంట్, డిఫాల్ట్‌లు &amp; కస్టమ్ ప్రీసెట్‌లు</string>
+    <string name="settings_section_app">యాప్ సెట్టింగ్‌లు</string>
+    <string name="settings_section_app_subtitle">భాష, థీమ్ &amp; నెలవారీ బడ్జెట్</string>
+    <string name="settings_section_tools">సాధనాలు &amp; రీక్యాప్స్</string>
+    <string name="settings_section_tools_subtitle">పునరావృత బిల్లులు, నోట్స్ &amp; రాప్డ్</string>
+    <string name="settings_section_more">మరిన్ని</string>
+    <string name="expense_logged_title">ఖర్చు నమోదైంది</string>
+    <string name="bill_paid_title">బిల్లు చెల్లించినట్లు గుర్తించబడింది</string>
+    <string name="ai_analyzing_label">మీ ఖర్చును విశ్లేషిస్తోంది…</string>
 </resources>

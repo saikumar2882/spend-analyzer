@@ -243,6 +243,26 @@
     <string name="reset">Reset</string>
     <string name="max">Max</string>
     <string name="filter_by_app">Filter by App</string>
+    <string name="filters_title">Filters</string>
+    <string name="filter_time_period">Time period</string>
+    <string name="filter_time_all">All time</string>
+    <string name="filter_time_week">This week</string>
+    <string name="filter_time_month">This month</string>
+    <string name="filter_time_year">This year</string>
+    <string name="filter_payment_type">Payment type</string>
+    <string name="filter_amount_range">Amount range</string>
+    <string name="filter_clear">Clear</string>
+    <string name="filter_show_one">Show 1 transaction</string>
+    <string name="filter_show_count">Show %1$d transactions</string>
+    <string name="filter_no_matches">No matching transactions</string>
+    <string name="filter_active_count_cd">%1$d active filters</string>
+    <string name="filter_remove_cd">Remove %1$s filter</string>
+    <string name="filter_amount_under_500" translatable="false">&lt; ₹500</string>
+    <string name="filter_amount_500_2k" translatable="false">₹500–2k</string>
+    <string name="filter_amount_2k_10k" translatable="false">₹2k–10k</string>
+    <string name="filter_amount_over_10k" translatable="false">&gt; ₹10k</string>
+    <string name="history_transaction_count_one">1 log</string>
+    <string name="history_transaction_count">%1$d logs</string>
 
     <!-- Recycle Bin & History Trash -->
     <string name="recycle_bin">Recycle Bin</string>
@@ -556,4 +576,21 @@
     <string name="custom_presets_none">None added yet</string>
     <string name="custom_name_exists">Already in the list</string>
     <string name="custom_presets_full">List is full - remove one first</string>
+    <string name="privacy_mode_title">Discreet mode</string>
+    <string name="privacy_mode_subtitle">Hide spending amounts across the app</string>
+    <string name="privacy_mode_hide_amounts">Hide amounts</string>
+    <string name="privacy_mode_show_amounts">Show amounts</string>
+    <string name="calculator_toggle_cd">Toggle calculator pad</string>
+    <string name="settings_section_account">Account &amp; Privacy</string>
+    <string name="settings_section_account_subtitle">Security, biometrics &amp; privacy</string>
+    <string name="settings_section_ai">AI</string>
+    <string name="settings_section_ai_subtitle">Assistant, defaults &amp; custom presets</string>
+    <string name="settings_section_app">App Settings</string>
+    <string name="settings_section_app_subtitle">Language, theme &amp; monthly budget</string>
+    <string name="settings_section_tools">Tools &amp; Recaps</string>
+    <string name="settings_section_tools_subtitle">Recurring bills, notes &amp; wrapped</string>
+    <string name="settings_section_more">More</string>
+    <string name="expense_logged_title">Expense logged</string>
+    <string name="bill_paid_title">Bill marked paid</string>
+    <string name="ai_analyzing_label">Analyzing your expense…</string>
 </resources>

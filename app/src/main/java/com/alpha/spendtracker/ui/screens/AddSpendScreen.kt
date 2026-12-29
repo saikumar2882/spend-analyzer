@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -117,9 +118,12 @@ import com.alpha.spendtracker.ui.components.APP_PRESETS
 import com.alpha.spendtracker.ui.components.AppIconImage
 import com.alpha.spendtracker.ui.components.AppPreset
 import com.alpha.spendtracker.ui.components.CANONICAL_PURPOSES
+import com.alpha.spendtracker.ui.components.CalculatorNumpad
 import com.alpha.spendtracker.ui.components.CategorySelectionGrid
 import com.alpha.spendtracker.ui.components.NotificationType
 import com.alpha.spendtracker.ui.components.PresetGridCard
+import com.alpha.spendtracker.ui.components.evaluateAmountExpression
+import com.alpha.spendtracker.ui.components.formatExpressionResult
 import com.alpha.spendtracker.ui.components.getLocalizedPresetName
 import com.alpha.spendtracker.ui.components.buildLendBorrowNotes
 import com.alpha.spendtracker.ui.components.parseLendBorrowNotes
@@ -733,6 +737,9 @@ private fun AmountInputCard(
             modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
             horizontalAlignment = Alignment.Start
         ) {
+            var showCalculator by remember { mutableStateOf(false) }
+            var calcExpression by remember(showCalculator) { mutableStateOf(amount) }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -811,6 +818,20 @@ private fun AmountInputCard(
                     modifier = Modifier.weight(1f).focusRequester(focusRequester)
                 )
                 val reduceMotion = rememberReduceMotion()
+
+                IconButton(
+                    onClick = { showCalculator = !showCalculator },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Calculate,
+                        contentDescription = stringResource(R.string.calculator_toggle_cd),
+                        tint = if (showCalculator) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
                 AnimatedVisibility(
                     visible = amount.isNotBlank(),
                     enter = fadeIn(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
@@ -818,7 +839,13 @@ private fun AmountInputCard(
                     exit = fadeOut(tween(motionDuration(MotionDuration.SHORT, reduceMotion))) +
                         scaleOut(targetScale = 0.7f, animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)))
                 ) {
-                    IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
+                    IconButton(
+                        onClick = {
+                            calcExpression = ""
+                            onClear()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
                         Icon(
                             Icons.Rounded.Clear,
                             contentDescription = "Clear amount",
@@ -845,6 +872,19 @@ private fun AmountInputCard(
                     )
                 }
             }
+            CalculatorNumpad(
+                visible = showCalculator,
+                expression = calcExpression,
+                onExpressionChange = { expr ->
+                    calcExpression = expr
+                    val evaluated = evaluateAmountExpression(expr)
+                    if (evaluated != null && evaluated >= 0.0) {
+                        onAmountChange(formatExpressionResult(evaluated))
+                    } else if (expr.isEmpty()) {
+                        onAmountChange("")
+                    }
+                }
+            )
         }
     }
 }

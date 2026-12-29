@@ -4,6 +4,7 @@
 package com.alpha.spendtracker.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,8 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Commute
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DateRange
@@ -48,6 +55,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalHospital
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
@@ -65,6 +74,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +82,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.getValue
@@ -106,7 +117,16 @@ import com.alpha.spendtracker.ui.components.formatCurrencyRounded
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
+import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
+import com.alpha.spendtracker.ui.theme.Spacing
+import com.alpha.spendtracker.ui.theme.asMoney
 import com.alpha.spendtracker.ui.theme.rememberPressScale
 import com.alpha.spendtracker.ui.viewmodel.TimeFilter
 import com.alpha.spendtracker.util.formatMonth
@@ -294,49 +314,29 @@ fun HistoryScreen(
     var isSearchActive by rememberSaveable { mutableStateOf(initialSearchQuery.isNotBlank()) }
     var selectedCategory by rememberSaveable(initialCategoryFilter) { mutableStateOf(initialCategoryFilter) }
     var selectedTimeFilter by rememberSaveable(initialTimeFilter) { mutableStateOf(initialTimeFilter) }
-    var customDateRange by remember { mutableStateOf(initialDateRange) }
+    var customDateRange by remember(initialDateRange) { mutableStateOf(initialDateRange) }
     var showDatePicker by remember { mutableStateOf(value = false) }
     var spendToDelete by remember { mutableStateOf<Spend?>(null) }
-    var showFilters by rememberSaveable { 
-        mutableStateOf((initialTimeFilter != TimeFilter.ALL) || (initialCategoryFilter != ALL_CATEGORIES)) 
-    }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var showExportPreview by remember { mutableStateOf(false) }
     var exportSpends by remember { mutableStateOf<List<Spend>>(emptyList()) }
 
-    val initialQuickFilter = remember(initialCategoryFilter) {
-        when (initialCategoryFilter) {
-            "Housing", "Rent & Utilities" -> QuickFilter.HOUSING
-            "Groceries" -> QuickFilter.GROCERIES
-            "Food", "Food & Drinks", "Food & Dining", "Quick Commerce" -> QuickFilter.FOOD
-            "Shopping", "Shopping & Apparels", "E-Commerce" -> QuickFilter.SHOPPING
-            "Commute" -> QuickFilter.COMMUTE
-            "Travel", "Travel & Commute" -> QuickFilter.TRAVEL
-            "Bills", "Bills & Utilities" -> QuickFilter.BILLS
-            "Subscriptions", "Subscription & Leisure" -> QuickFilter.SUBSCRIPTIONS
-            "Healthcare", "Healthcare & Medical" -> QuickFilter.HEALTHCARE
-            "High Spends (> ₹1000)" -> QuickFilter.HIGH_SPENDS
-            "Credit Cards", "Banking & Cards", "Credit Card Bill", "EMIs & Cards" -> QuickFilter.CREDIT_CARDS
-            else -> QuickFilter.ALL
-        }
-    }
-    var selectedQuickFilter by rememberSaveable { mutableStateOf(initialQuickFilter) }
+    // Exact category filters already match spend.category directly; pairing them with a heuristic
+    // QuickFilter (e.g. "Quick Commerce" -> FOOD) drops matching spends like Zepto/Blinkit.
+    var selectedQuickFilter by rememberSaveable(initialCategoryFilter) { mutableStateOf(QuickFilter.ALL) }
 
     // Advanced Filter states
     var minRangeProgress by rememberSaveable { mutableStateOf(0f) }
     var maxRangeProgress by rememberSaveable { mutableStateOf(1f) }
 
-    fun progressToAmount(progress: Float): Float {
-        return if (progress <= 0.7f) {
-            (progress / 0.7f) * 10000f
-        } else {
-            10000f + ((progress - 0.7f) / 0.3f) * 90000f
-        }
-    }
-
     val minAmountFilter = remember(minRangeProgress) { progressToAmount(minRangeProgress) }
     val maxAmountFilter = remember(maxRangeProgress) { progressToAmount(maxRangeProgress) }
 
     val isAmountFilterActive = minRangeProgress > 0f || maxRangeProgress < 1f
+    val activeSheetFilterCount =
+        (if (selectedTimeFilter != TimeFilter.ALL) 1 else 0) +
+            (if (selectedCategory != ALL_CATEGORIES) 1 else 0) +
+            (if (isAmountFilterActive) 1 else 0)
 
     // Filtering, the total and the month grouping run on Dispatchers.Default; only the search text
     // is debounced (see rememberDebouncedFilter). The text field stays bound to searchQuery, so
@@ -540,7 +540,11 @@ fun HistoryScreen(
                 }
             )
 
-            FilterToggleButton(active = showFilters, onClick = { showFilters = !showFilters })
+            FilterToggleButton(
+                active = showFilters || activeSheetFilterCount > 0,
+                activeCount = activeSheetFilterCount,
+                onClick = { showFilters = !showFilters }
+            )
 
             val exportInteraction = remember { MutableInteractionSource() }
             val exportScale = rememberPressScale(exportInteraction)
@@ -611,234 +615,65 @@ fun HistoryScreen(
             )
         }
 
-        if (showFilters) {
-            ModalBottomSheet(
-                onDismissRequest = { showFilters = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Filters",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (isAmountFilterActive || selectedCategory != ALL_CATEGORIES || selectedTimeFilter != TimeFilter.ALL) {
-                            val resetInteraction = remember { MutableInteractionSource() }
-                            val resetScale = rememberPressScale(resetInteraction)
-                            Surface(
-                                onClick = {
-                                    selectedCategory = ALL_CATEGORIES
-                                    selectedTimeFilter = TimeFilter.ALL
-                                    minRangeProgress = 0f
-                                    maxRangeProgress = 1f
-                                    customDateRange = null
-                                },
-                                interactionSource = resetInteraction,
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                modifier = Modifier.scale(resetScale)
-                            ) {
-                                Text(
-                                    text = "Reset All",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "Category",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    val categoryFilters = remember { listOf(ALL_CATEGORIES) + CATEGORY_PRESETS }
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(categoryFilters, key = { it }) { name ->
-                            val isSelected = selectedCategory == name
-                            val categoryItem = if (name != ALL_CATEGORIES) findCategoryPresetItem(name) else null
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedCategory = name },
-                                label = { Text(name) },
-                                leadingIcon = if (categoryItem != null) {
-                                    {
-                                        Icon(
-                                            imageVector = categoryItem.icon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else categoryItem.getColor(),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else null,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                )
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Text(
-                        text = "Time",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    val timeFilters = remember {
-                        listOf(
-                            TimeFilter.ALL to "All Time",
-                            TimeFilter.DAY to "Today",
-                            TimeFilter.WEEK to "This Week",
-                            TimeFilter.MONTH to "This Month",
-                            TimeFilter.YEAR to "This Year"
-                        )
-                    }
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(timeFilters, key = { it.first.name }) { (filter, label) ->
-                            val isSelected = selectedTimeFilter == filter
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { selectedTimeFilter = filter },
-                                label = { Text(label) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                )
-                            )
-                        }
-                        item(key = "custom") {
-                            val range = customDateRange
-                            val isSelected = selectedTimeFilter == TimeFilter.CUSTOM
-                            val customLabel = if ((isSelected) && (range != null)) {
-                                "${formatShortDate(range.first)} – ${formatShortDate(range.second)}"
-                            } else {
-                                "Custom"
-                            }
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { showDatePicker = true },
-                                label = { Text(customLabel) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.DateRange,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                )
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Amount Range",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "₹${minAmountFilter.roundToInt()} — ${if (maxRangeProgress >= 1f) "Max" else "₹${maxAmountFilter.roundToInt()}"}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    RangeSlider(
-                        value = minRangeProgress..maxRangeProgress,
-                        onValueChange = { 
-                            minRangeProgress = it.start
-                            maxRangeProgress = it.endInclusive
-                        },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            thumbColor = MaterialTheme.colorScheme.primary
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(28.dp))
-
-                    Button(
-                        onClick = { showFilters = false },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Text(stringResource(R.string.apply_filters), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    }
-                }
+        ActiveFilterRow(
+            selectedTimeFilter = selectedTimeFilter,
+            customDateRange = customDateRange,
+            selectedCategory = selectedCategory,
+            isAmountFilterActive = isAmountFilterActive,
+            minAmount = minAmountFilter,
+            maxAmount = maxAmountFilter,
+            maxRangeProgress = maxRangeProgress,
+            onRemoveTime = {
+                selectedTimeFilter = TimeFilter.ALL
+                customDateRange = null
+            },
+            onRemoveCategory = { selectedCategory = ALL_CATEGORIES },
+            onRemoveAmount = {
+                minRangeProgress = 0f
+                maxRangeProgress = 1f
+            },
+            onClearAll = {
+                selectedCategory = ALL_CATEGORIES
+                selectedTimeFilter = TimeFilter.ALL
+                minRangeProgress = 0f
+                maxRangeProgress = 1f
+                customDateRange = null
             }
+        )
+
+        if (showFilters) {
+            HistoryFilterSheet(
+                selectedTimeFilter = selectedTimeFilter,
+                customDateRange = customDateRange,
+                selectedCategory = selectedCategory,
+                minRangeProgress = minRangeProgress,
+                maxRangeProgress = maxRangeProgress,
+                minAmountFilter = minAmountFilter,
+                maxAmountFilter = maxAmountFilter,
+                isAnyFilterActive = activeSheetFilterCount > 0 || selectedQuickFilter != QuickFilter.ALL,
+                matchCount = filteredHistory.size,
+                onSelectTime = { filter -> selectedTimeFilter = filter },
+                onOpenCustomDate = { showDatePicker = true },
+                onSelectCategory = { name ->
+                    selectedCategory = name
+                    if (name != ALL_CATEGORIES) {
+                        selectedQuickFilter = QuickFilter.ALL
+                    }
+                },
+                onAmountRangeChange = { min, max ->
+                    minRangeProgress = min
+                    maxRangeProgress = max
+                },
+                onResetAll = {
+                    selectedCategory = ALL_CATEGORIES
+                    selectedTimeFilter = TimeFilter.ALL
+                    selectedQuickFilter = QuickFilter.ALL
+                    minRangeProgress = 0f
+                    maxRangeProgress = 1f
+                    customDateRange = null
+                },
+                onDismiss = { showFilters = false }
+            )
         }
 
         if (showDatePicker) {
@@ -889,7 +724,8 @@ fun HistoryScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                 if (filteredHistory.isNotEmpty()) {
                     FilterSummaryBar(
-                        total = filteredTotal
+                        total = filteredTotal,
+                        count = filteredHistory.size
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -991,7 +827,10 @@ fun HistoryScreen(
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
                         if (filteredHistory.isNotEmpty()) {
-                            FilterSummaryBar(total = filteredTotal)
+                            FilterSummaryBar(
+                                total = filteredTotal,
+                                count = filteredHistory.size
+                            )
                             Spacer(modifier = Modifier.height(8.dp))
                         }
 
@@ -1409,7 +1248,12 @@ private fun SearchLensButton(active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
+private fun FilterToggleButton(
+    active: Boolean,
+    activeCount: Int = 0,
+    onClick: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
     val reduceMotion = rememberReduceMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
@@ -1425,8 +1269,16 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
         animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
         label = "history_filter_tint"
     )
+    val cd = if (activeCount > 0) {
+        stringResource(R.string.filter_active_count_cd, activeCount)
+    } else {
+        stringResource(R.string.filters_title)
+    }
     Surface(
-        onClick = onClick,
+        onClick = {
+            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            onClick()
+        },
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
@@ -1437,7 +1289,7 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 Icons.Rounded.Tune,
-                contentDescription = "Toggle filters",
+                contentDescription = cd,
                 tint = tintColor,
                 modifier = Modifier.size(20.dp)
             )
@@ -1447,7 +1299,8 @@ private fun FilterToggleButton(active: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun FilterSummaryBar(
-    total: Double
+    total: Double,
+    count: Int
 ) {
     val reduceMotion = rememberReduceMotion()
     val animatedTotal by animateFloatAsState(
@@ -1456,33 +1309,54 @@ private fun FilterSummaryBar(
         label = "filter_summary_total"
     )
     val displayTotal = if (reduceMotion) total else animatedTotal.toDouble()
+    val countLabel = if (count == 1) {
+        stringResource(R.string.history_transaction_count_one)
+    } else {
+        stringResource(R.string.history_transaction_count, count)
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth(),
+            modifier = Modifier
+                .padding(horizontal = Spacing.md, vertical = 10.dp)
+                .fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                modifier = Modifier.weight(1f)
+            ) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.total_spend),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "· $countLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.width(Spacing.sm))
             Text(
                 text = "₹${formatCurrency(displayTotal)}",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
+                style = MaterialTheme.typography.titleMedium.asMoney().copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
             )
         }
     }
@@ -1949,6 +1823,711 @@ private fun ExportTable(
     }
 }
 
+private fun progressToAmount(progress: Float): Float {
+    val raw = if (progress <= 0.7f) {
+        (progress / 0.7f) * 10000f
+    } else {
+        10000f + ((progress - 0.7f) / 0.3f) * 90000f
+    }
+    val step = if (raw < 10000f) 100f else 1000f
+    return ((raw / step).roundToInt() * step).coerceIn(0f, 100000f)
+}
+
+private fun amountToProgress(amount: Float): Float {
+    val clamped = amount.coerceIn(0f, 100000f)
+    return if (clamped <= 10000f) {
+        (clamped / 10000f) * 0.7f
+    } else {
+        0.7f + ((clamped - 10000f) / 90000f) * 0.3f
+    }
+}
+
+@Composable
+private fun formatAmountRangeLabel(
+    minAmount: Float,
+    maxAmount: Float,
+    maxRangeProgress: Float
+): String {
+    val minText = "₹${formatCurrencyRounded(minAmount.toDouble())}"
+    val maxText = if (maxRangeProgress >= 1f) {
+        stringResource(R.string.max)
+    } else {
+        "₹${formatCurrencyRounded(maxAmount.toDouble())}"
+    }
+    return "$minText – $maxText"
+}
+
+@Composable
+private fun timeFilterLabel(
+    filter: TimeFilter,
+    customDateRange: Pair<Long, Long>?
+): String = when (filter) {
+    TimeFilter.ALL -> stringResource(R.string.filter_time_all)
+    TimeFilter.DAY -> stringResource(R.string.today)
+    TimeFilter.WEEK -> stringResource(R.string.filter_time_week)
+    TimeFilter.MONTH -> stringResource(R.string.filter_time_month)
+    TimeFilter.YEAR -> stringResource(R.string.filter_time_year)
+    TimeFilter.CUSTOM -> if (customDateRange != null) {
+        "${formatShortDate(customDateRange.first)} – ${formatShortDate(customDateRange.second)}"
+    } else {
+        stringResource(R.string.custom)
+    }
+}
+
+@Composable
+private fun FilterPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    leadingIconTint: Color? = null,
+    unselectedColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+    horizontalPadding: Dp = 14.dp,
+    ensureTouchTarget: Boolean = true
+) {
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else unselectedColor,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "pill_chip_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(motionDuration(MotionDuration.SHORT, reduceMotion)),
+        label = "pill_chip_content"
+    )
+    val pillRow: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (selected) contentColor else (leadingIconTint ?: contentColor),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    if (ensureTouchTarget) {
+        Box(
+            modifier = modifier
+                .heightIn(min = Sizes.minTouchTarget)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        onClick()
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = bgColor,
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .scale(scale),
+                content = pillRow
+            )
+        }
+    } else {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    onClick()
+                },
+                interactionSource = interactionSource,
+                shape = CircleShape,
+                color = bgColor,
+                modifier = modifier
+                    .heightIn(min = 36.dp)
+                    .scale(scale),
+                content = pillRow
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveFilterRow(
+    selectedTimeFilter: TimeFilter,
+    customDateRange: Pair<Long, Long>?,
+    selectedCategory: String,
+    isAmountFilterActive: Boolean,
+    minAmount: Float,
+    maxAmount: Float,
+    maxRangeProgress: Float,
+    onRemoveTime: () -> Unit,
+    onRemoveCategory: () -> Unit,
+    onRemoveAmount: () -> Unit,
+    onClearAll: () -> Unit
+) {
+    val reduceMotion = rememberReduceMotion()
+    val hasActive = selectedTimeFilter != TimeFilter.ALL ||
+        selectedCategory != ALL_CATEGORIES ||
+        isAmountFilterActive
+    val dur = motionDuration(MotionDuration.SHORT, reduceMotion)
+
+    AnimatedVisibility(
+        visible = hasActive,
+        enter = fadeIn(tween(dur)) + expandVertically(tween(dur)),
+        exit = fadeOut(tween(dur)) + shrinkVertically(tween(dur))
+    ) {
+        val haptic = LocalHapticFeedback.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectedTimeFilter != TimeFilter.ALL) {
+                    item(key = "active_time") {
+                        RemovableActiveFilterPill(
+                            label = timeFilterLabel(selectedTimeFilter, customDateRange),
+                            onRemove = onRemoveTime
+                        )
+                    }
+                }
+                if (selectedCategory != ALL_CATEGORIES) {
+                    item(key = "active_category") {
+                        RemovableActiveFilterPill(
+                            label = selectedCategory,
+                            onRemove = onRemoveCategory
+                        )
+                    }
+                }
+                if (isAmountFilterActive) {
+                    item(key = "active_amount") {
+                        RemovableActiveFilterPill(
+                            label = formatAmountRangeLabel(minAmount, maxAmount, maxRangeProgress),
+                            onRemove = onRemoveAmount
+                        )
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.filter_clear),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        onClearAll()
+                    }
+                    .padding(horizontal = Spacing.sm, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemovableActiveFilterPill(
+    label: String,
+    onRemove: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
+    val removeCd = stringResource(R.string.filter_remove_cd, label)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = {
+                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                onRemove()
+            },
+            interactionSource = interactionSource,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            modifier = Modifier
+                .heightIn(min = 30.dp)
+                .scale(scale)
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = removeCd,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun paymentTypeIcon(name: String): ImageVector = when (name) {
+    "UPI Apps" -> Icons.Rounded.QrCode2
+    "Cash" -> Icons.Rounded.Payments
+    "Quick Commerce" -> Icons.Rounded.Bolt
+    "E-Commerce" -> Icons.Rounded.ShoppingBag
+    "Banking & Cards" -> Icons.Rounded.AccountBalance
+    else -> Icons.Rounded.Category
+}
+
+@Composable
+private fun SelectableFilterTile(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    centerContent: Boolean = false
+) {
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
+    val dur = motionDuration(MotionDuration.SHORT, reduceMotion)
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(dur),
+        label = "filter_tile_bg"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(dur),
+        label = "filter_tile_label"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(dur),
+        label = "filter_tile_icon"
+    )
+    val border = if (selected) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+    } else null
+
+    Surface(
+        onClick = {
+            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            onClick()
+        },
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .scale(scale),
+        shape = RoundedCornerShape(Radius.md),
+        color = bgColor,
+        border = border
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (centerContent) 8.dp else Spacing.md, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (centerContent) Arrangement.Center else Arrangement.Start
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(if (centerContent) 16.dp else 18.dp)
+                )
+                Spacer(modifier = Modifier.width(if (centerContent) 6.dp else Spacing.sm))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleekRangeSlider(
+    value: ClosedFloatingPointRange<Float>,
+    onValueChange: (ClosedFloatingPointRange<Float>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val startInteraction = remember { MutableInteractionSource() }
+    val endInteraction = remember { MutableInteractionSource() }
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val thumbFill = MaterialTheme.colorScheme.surface
+
+    val thumb: @Composable () -> Unit = {
+        Surface(
+            modifier = Modifier.size(22.dp),
+            shape = CircleShape,
+            color = thumbFill,
+            border = BorderStroke(2.5.dp, activeColor),
+            shadowElevation = 2.dp
+        ) {}
+    }
+
+    RangeSlider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = 0f..1f,
+        startInteractionSource = startInteraction,
+        endInteractionSource = endInteraction,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        startThumb = { thumb() },
+        endThumb = { thumb() },
+        track = { sliderState ->
+            val range = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(0.0001f)
+            val fractionStart = ((sliderState.activeRangeStart - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
+            val fractionEnd = ((sliderState.activeRangeEnd - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+            ) {
+                val y = size.height / 2f
+                val stroke = 5.dp.toPx()
+                drawLine(
+                    color = inactiveColor,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = activeColor,
+                    start = Offset(size.width * fractionStart, y),
+                    end = Offset(size.width * fractionEnd, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistoryFilterSheet(
+    selectedTimeFilter: TimeFilter,
+    customDateRange: Pair<Long, Long>?,
+    selectedCategory: String,
+    minRangeProgress: Float,
+    maxRangeProgress: Float,
+    minAmountFilter: Float,
+    maxAmountFilter: Float,
+    isAnyFilterActive: Boolean,
+    matchCount: Int,
+    onSelectTime: (TimeFilter) -> Unit,
+    onOpenCustomDate: () -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onAmountRangeChange: (Float, Float) -> Unit,
+    onResetAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        shape = RoundedCornerShape(topStart = Radius.xl, topEnd = Radius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = Spacing.ml)
+                .padding(bottom = Spacing.xl)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.filters_title),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isAnyFilterActive) {
+                    TextButton(
+                        onClick = {
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                            onResetAll()
+                        },
+                        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reset),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Spacing.sm))
+
+            Text(
+                text = stringResource(R.string.filter_time_period),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(Spacing.sm))
+
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    SelectableFilterTile(
+                        label = stringResource(R.string.filter_time_all),
+                        selected = selectedTimeFilter == TimeFilter.ALL,
+                        onClick = { onSelectTime(TimeFilter.ALL) },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                    SelectableFilterTile(
+                        label = stringResource(R.string.today),
+                        selected = selectedTimeFilter == TimeFilter.DAY,
+                        onClick = { onSelectTime(TimeFilter.DAY) },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                    SelectableFilterTile(
+                        label = stringResource(R.string.filter_time_week),
+                        selected = selectedTimeFilter == TimeFilter.WEEK,
+                        onClick = { onSelectTime(TimeFilter.WEEK) },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    SelectableFilterTile(
+                        label = stringResource(R.string.filter_time_month),
+                        selected = selectedTimeFilter == TimeFilter.MONTH,
+                        onClick = { onSelectTime(TimeFilter.MONTH) },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                    SelectableFilterTile(
+                        label = stringResource(R.string.filter_time_year),
+                        selected = selectedTimeFilter == TimeFilter.YEAR,
+                        onClick = { onSelectTime(TimeFilter.YEAR) },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                    SelectableFilterTile(
+                        label = timeFilterLabel(TimeFilter.CUSTOM, customDateRange),
+                        selected = selectedTimeFilter == TimeFilter.CUSTOM,
+                        onClick = onOpenCustomDate,
+                        modifier = Modifier.weight(1f),
+                        leadingIcon = Icons.Rounded.DateRange,
+                        centerContent = true
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Spacing.lg))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(Spacing.lg))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.filter_payment_type),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (selectedCategory != ALL_CATEGORIES) {
+                    Text(
+                        text = stringResource(R.string.all),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                onSelectCategory(ALL_CATEGORIES)
+                            }
+                            .padding(horizontal = Spacing.sm, vertical = 4.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(Spacing.sm))
+
+            val paymentRows = remember { CATEGORY_PRESETS.chunked(2) }
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                paymentRows.forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    ) {
+                        pair.forEach { name ->
+                            val isSelected = selectedCategory == name
+                            SelectableFilterTile(
+                                label = name,
+                                selected = isSelected,
+                                onClick = {
+                                    onSelectCategory(if (isSelected) ALL_CATEGORIES else name)
+                                },
+                                modifier = Modifier.weight(1f),
+                                leadingIcon = paymentTypeIcon(name)
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Spacing.lg))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(Spacing.lg))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.filter_amount_range),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = formatAmountRangeLabel(minAmountFilter, maxAmountFilter, maxRangeProgress),
+                    style = MaterialTheme.typography.labelLarge.asMoney().copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(Spacing.xs))
+
+            SleekRangeSlider(
+                value = minRangeProgress..maxRangeProgress,
+                onValueChange = { onAmountRangeChange(it.start, it.endInclusive) }
+            )
+
+            Spacer(modifier = Modifier.height(Spacing.xs))
+            val amountPresets = remember {
+                listOf(
+                    Triple(R.string.filter_amount_under_500, 0f, amountToProgress(500f)),
+                    Triple(R.string.filter_amount_500_2k, amountToProgress(500f), amountToProgress(2000f)),
+                    Triple(R.string.filter_amount_2k_10k, amountToProgress(2000f), amountToProgress(10000f)),
+                    Triple(R.string.filter_amount_over_10k, amountToProgress(10000f), 1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                amountPresets.forEach { (labelRes, presetMin, presetMax) ->
+                    val isPresetSelected =
+                        kotlin.math.abs(minRangeProgress - presetMin) < 0.005f &&
+                            kotlin.math.abs(maxRangeProgress - presetMax) < 0.005f
+                    SelectableFilterTile(
+                        label = stringResource(labelRes),
+                        selected = isPresetSelected,
+                        onClick = {
+                            if (isPresetSelected) {
+                                onAmountRangeChange(0f, 1f)
+                            } else {
+                                onAmountRangeChange(presetMin, presetMax)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        centerContent = true
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Spacing.xl))
+
+            val applyLabel = when (matchCount) {
+                0 -> stringResource(R.string.filter_no_matches)
+                1 -> stringResource(R.string.filter_show_one)
+                else -> stringResource(R.string.filter_show_count, matchCount)
+            }
+            val applyInteraction = remember { MutableInteractionSource() }
+            val applyScale = rememberPressScale(applyInteraction)
+            Button(
+                onClick = {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    onDismiss()
+                },
+                interactionSource = applyInteraction,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .scale(applyScale),
+                shape = RoundedCornerShape(Radius.lg),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text(
+                    text = applyLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun QuickFilterChipsBar(
     selectedQuickFilter: QuickFilter,
@@ -1958,67 +2537,15 @@ private fun QuickFilterChipsBar(
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .heightIn(min = Sizes.minTouchTarget),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items(QuickFilter.entries, key = { it.name }) { filter ->
-            val isSelected = selectedQuickFilter == filter
-            val icon = when (filter) {
-                QuickFilter.ALL -> Icons.Rounded.AllInclusive
-                QuickFilter.HOUSING -> Icons.Rounded.Home
-                QuickFilter.GROCERIES -> Icons.Rounded.ShoppingBasket
-                QuickFilter.FOOD -> Icons.Rounded.Restaurant
-                QuickFilter.SHOPPING -> Icons.Rounded.ShoppingBag
-                QuickFilter.COMMUTE -> Icons.Rounded.Commute
-                QuickFilter.TRAVEL -> Icons.Rounded.Flight
-                QuickFilter.BILLS -> Icons.AutoMirrored.Rounded.ReceiptLong
-                QuickFilter.CREDIT_CARDS -> Icons.Rounded.CreditCard
-                QuickFilter.SUBSCRIPTIONS -> Icons.Rounded.Subscriptions
-                QuickFilter.HEALTHCARE -> Icons.Rounded.LocalHospital
-                QuickFilter.HIGH_SPENDS -> Icons.AutoMirrored.Rounded.TrendingUp
-            }
-
-            val interactionSource = remember { MutableInteractionSource() }
-            val scale = rememberPressScale(interactionSource)
-
-            FilterChip(
-                selected = isSelected,
-                onClick = { onQuickFilterSelected(filter) },
-                interactionSource = interactionSource,
-                label = {
-                    Text(
-                        text = stringResource(filter.labelRes),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                ),
-                modifier = Modifier.scale(scale)
+            FilterPillChip(
+                label = stringResource(filter.labelRes),
+                selected = selectedQuickFilter == filter,
+                onClick = { onQuickFilterSelected(filter) }
             )
         }
     }

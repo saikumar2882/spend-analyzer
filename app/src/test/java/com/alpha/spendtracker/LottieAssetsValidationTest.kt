@@ -15,7 +15,9 @@ class LottieAssetsValidationTest {
         "anim_app_launch.json",
         "anim_auth_hero.json",
         "anim_email_verify.json",
-        "anim_verify_success.json"
+        "anim_verify_success.json",
+        "anim_spend_saved.json",
+        "anim_loading.json"
     )
 
     @Test

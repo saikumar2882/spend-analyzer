@@ -173,9 +173,7 @@ fun AiInputBottomSheet(
                     unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 trailingIcon = {
-                    if (isProcessing) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else if (textInput.isNotBlank()) {
+                    if (!isProcessing && textInput.isNotBlank()) {
                         IconButton(
                             onClick = {
                                 if (textInput.isNotBlank()) {
@@ -195,8 +193,26 @@ fun AiInputBottomSheet(
                 }
             )
 
-            // Examples list matching Light and Dark theme standard text colors (onSurface)
-            if (!isProcessing && textInput.isBlank()) {
+            if (isProcessing) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AiThinkingOrb(size = 52.dp)
+                    Text(
+                        text = stringResource(R.string.ai_analyzing_label),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    AiShimmerBar(
+                        modifier = Modifier.fillMaxWidth(0.68f),
+                        height = 3.dp
+                    )
+                }
+            } else if (textInput.isBlank()) {
                 val examples = remember {
                     listOf(
                         "₹250 Uber ride via GPay",

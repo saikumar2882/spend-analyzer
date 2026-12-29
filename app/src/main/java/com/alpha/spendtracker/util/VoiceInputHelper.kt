@@ -17,6 +17,7 @@ interface VoiceListener {
     fun onFinalTranscript(text: String)
     fun onError(errorMessage: String)
     fun onRmsChanged(level: Float) {}
+    fun onPitchChanged(pitch: Float) {}
     fun onListeningStateChanged(isListening: Boolean) {}
 }
 
@@ -68,9 +69,14 @@ object VoiceInputHelper {
     private var useOnDevice = false
     private var onDeviceTried = false
 
+    /** How long without an RMS update before forcing the live wave back to silence. */
+    private const val SILENCE_DECAY_MS = 220L
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingStartRunnable: Runnable? = null
     private var idleRunnable: Runnable? = null
+    private var silenceDecayRunnable: Runnable? = null
+    private val audioAnalyzer = VoiceAudioAnalyzer()
 
     // SpeechRecognizer error codes added after API 24 (the constants need API 31+/33).
     private const val ERROR_TOO_MANY_REQUESTS_CODE = 10
@@ -145,6 +151,7 @@ object VoiceInputHelper {
         accumulatedText = previousText.trim()
         sessionPartial = ""
         currentLanguage = languageCode
+        audioAnalyzer.resetAll()
 
         if (!isAvailable(context)) {
             listener.onError("Voice recognition is not available on this device")
@@ -194,6 +201,7 @@ object VoiceInputHelper {
         object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 Log.d(TAG, "onReadyForSpeech")
+                emitSilence(listener)
                 listener.onListeningStateChanged(true)
             }
 
@@ -205,18 +213,26 @@ object VoiceInputHelper {
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                // Convert decibels (typically -2f to +12f) to 0.0f .. 1.0f range
-                val normalized = ((rmsdB + 2f) / 14f).coerceIn(0f, 1f)
-                if (normalized > 0.3f) {
+                val signal = audioAnalyzer.onRmsChanged(rmsdB)
+                if (signal.volume > 0.25f) {
                     autoRestartCount = 0
                 }
-                listener.onRmsChanged(normalized)
+                listener.onRmsChanged(signal.volume)
+                listener.onPitchChanged(signal.pitch)
+                if (signal.volume > 0f) {
+                    armSilenceDecay(listener)
+                } else {
+                    cancelSilenceDecay()
+                }
             }
 
-            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onBufferReceived(buffer: ByteArray?) {
+                audioAnalyzer.onPcmBuffer(buffer)
+            }
 
             override fun onEndOfSpeech() {
                 Log.d(TAG, "onEndOfSpeech")
+                emitSilence(listener)
             }
 
             override fun onError(error: Int) {
@@ -272,6 +288,7 @@ object VoiceInputHelper {
 
         if (isExplicitlyStopped) {
             // The user stopped us (or the idle timer did): this is the last word.
+            emitSilence(listener)
             restoreBeeps()
             listener.onListeningStateChanged(false)
             if (accumulatedText.isNotBlank()) listener.onFinalTranscript(accumulatedText)
@@ -280,6 +297,7 @@ object VoiceInputHelper {
 
         // The recognizer decided the user was done; the user hasn't said so. Keep the text, keep
         // listening, and let the idle timer be the one to end it.
+        emitSilence(listener)
         if (transcript.isNotBlank()) {
             listener.onPartialTranscript(accumulatedText)
             armIdleTimer(listener)
@@ -311,6 +329,7 @@ object VoiceInputHelper {
             else -> "Speech recognition error ($error)"
         }
         Log.d(TAG, "onError: code=$error msg=$message (explicitStop=$isExplicitlyStopped, restarts=$autoRestartCount, onDevice=$useOnDevice)")
+        emitSilence(listener)
 
         if (isExplicitlyStopped) {
             // Stopped by the user and the recognizer had no final segment: the partial is the result.
@@ -452,14 +471,37 @@ object VoiceInputHelper {
         idleRunnable = null
     }
 
+    private fun emitSilence(listener: VoiceListener) {
+        cancelSilenceDecay()
+        audioAnalyzer.resetSpeechState()
+        listener.onRmsChanged(0f)
+        listener.onPitchChanged(0f)
+    }
+
+    private fun armSilenceDecay(listener: VoiceListener) {
+        cancelSilenceDecay()
+        val runnable = Runnable {
+            emitSilence(listener)
+        }
+        silenceDecayRunnable = runnable
+        mainHandler.postDelayed(runnable, SILENCE_DECAY_MS)
+    }
+
+    private fun cancelSilenceDecay() {
+        silenceDecayRunnable?.let { mainHandler.removeCallbacks(it) }
+        silenceDecayRunnable = null
+    }
+
     private fun cancelTimers() {
         cancelPendingStart()
         cancelIdleTimer()
+        cancelSilenceDecay()
     }
 
     private fun onIdleTimeout(listener: VoiceListener) {
         if (isExplicitlyStopped) return
         val text = currentText()
+        emitSilence(listener)
         finishSession()
         listener.onListeningStateChanged(false)
         if (text.isNotBlank()) {
@@ -528,6 +570,7 @@ object VoiceInputHelper {
         cancelTimers()
         destroyRecognizerOnly()
         restoreBeeps()
+        audioAnalyzer.resetAll()
         accumulatedText = ""
         sessionPartial = ""
         autoRestartCount = 0

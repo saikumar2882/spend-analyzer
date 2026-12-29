@@ -11,12 +11,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -37,7 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpha.spendtracker.ui.viewmodel.TrendPoint
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.Surface
 import androidx.compose.ui.input.pointer.pointerInput
 import com.alpha.spendtracker.ui.theme.*
 import java.util.Locale
@@ -285,7 +295,8 @@ fun SpendingDonutChart(
                 LegendRow(
                     label = category,
                     percent = if (total > 0) (amount / total * 100).toInt() else 0,
-                    swatch = chartColors[category] ?: resolveCategoryColor(category, isDark)
+                    swatch = chartColors[category] ?: resolveCategoryColor(category, isDark),
+                    onClick = onCategoryClick?.let { callback -> { callback(category) } }
                 )
             }
             if (items.size > visibleCount) {
@@ -305,12 +316,28 @@ fun SpendingDonutChart(
  * rolled-up "Others" row, which previously drew a differently-sized swatch with different spacing.
  */
 @Composable
-private fun LegendRow(label: String, percent: Int, swatch: Color) {
+private fun LegendRow(
+    label: String,
+    percent: Int,
+    swatch: Color,
+    onClick: (() -> Unit)? = null
+) {
     val displayLabel by rememberTranslatedText(getLocalizedPresetName(label))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(Radius.sm))
+                        .clickable(onClick = onClick)
+                        .padding(horizontal = Spacing.xs, vertical = 2.dp)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -375,7 +402,8 @@ private fun TextStyle.trimmedForRotation(): TextStyle = copy(
 fun SpendingTrendBarChart(
     trendPoints: List<TrendPoint>,
     modifier: Modifier = Modifier,
-    inCard: Boolean = false
+    inCard: Boolean = false,
+    onBarClick: ((TrendPoint) -> Unit)? = null
 ) {
     // The month view now emits a bar for every day of the month, so "no data" is an all-zero list
     // rather than an empty one.
@@ -496,6 +524,10 @@ fun SpendingTrendBarChart(
     val widestRotatedLabel = remember(measuredLabels) { measuredLabels.maxOfOrNull { it.rotatedLabel.size.width } ?: 0 }
     val tallestRotatedLabel = remember(measuredLabels) { measuredLabels.maxOfOrNull { it.rotatedLabel.size.height } ?: 0 }
 
+    val appHaptics = rememberAppHaptics()
+    val privacyHidden = LocalPrivacyMode.current
+    var scrubbedIndex by remember(trendPoints) { mutableStateOf<Int?>(null) }
+
     Column(
         modifier = modifier.then(
             if (inCard) Modifier
@@ -509,8 +541,58 @@ fun SpendingTrendBarChart(
                 text = "Spending over time",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = Spacing.md)
+                modifier = Modifier.padding(bottom = Spacing.xs)
             )
+        }
+
+        // Floating scrub readout above the plot area. Reserves a fixed band so showing/hiding
+        // never shifts the chart vertically during a drag.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val activePoint = scrubbedIndex?.let { trendPoints.getOrNull(it) }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = activePoint != null,
+                enter = fadeIn(tween(120)) + scaleIn(MotionSpring.snappy(reduceMotion), initialScale = 0.9f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.92f)
+            ) {
+                if (activePoint != null) {
+                    val amountText = "₹${formatCurrencyRounded(activePoint.amount)}"
+                    Surface(
+                        onClick = {
+                            if (onBarClick != null) {
+                                appHaptics.confirm()
+                                onBarClick(activePoint)
+                            }
+                        },
+                        enabled = onBarClick != null && activePoint.amount > 0.0,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        tonalElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = Spacing.md, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                        ) {
+                            Text(
+                                text = activePoint.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (privacyHidden) maskAmountText(amountText) else amountText,
+                                style = MaterialTheme.typography.labelMedium.asMoney(),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Canvas(
@@ -521,6 +603,50 @@ fun SpendingTrendBarChart(
                 // a concrete height, so this one grows with the system font scale — the labels are
                 // sp-sized, and at a fixed 196.dp a large scale ate the whole plot area.
                 .height(196.dp.scaledByFont())
+                .pointerInput(trendPoints) {
+                    if (trendPoints.isEmpty()) return@pointerInput
+                    fun indexAt(x: Float): Int {
+                        val left = Spacing.sm.toPx()
+                        val usable = (size.width - left * 2).coerceAtLeast(1f)
+                        val slot = usable / trendPoints.size
+                        return ((x - left) / slot).toInt().coerceIn(0, trendPoints.lastIndex)
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val idx = indexAt(offset.x)
+                            if (scrubbedIndex != idx) {
+                                scrubbedIndex = idx
+                                appHaptics.segmentTick()
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val idx = indexAt(change.position.x)
+                            if (scrubbedIndex != idx) {
+                                scrubbedIndex = idx
+                                appHaptics.segmentTick()
+                            }
+                        },
+                        onDragEnd = { scrubbedIndex = null },
+                        onDragCancel = { scrubbedIndex = null }
+                    )
+                }
+                .pointerInput(trendPoints, onBarClick) {
+                    if (trendPoints.isEmpty()) return@pointerInput
+                    detectTapGestures { offset ->
+                        val left = Spacing.sm.toPx()
+                        val usable = (size.width - left * 2).coerceAtLeast(1f)
+                        val slot = usable / trendPoints.size
+                        val idx = ((offset.x - left) / slot).toInt().coerceIn(0, trendPoints.lastIndex)
+                        val point = trendPoints[idx]
+                        scrubbedIndex = idx
+                        if (onBarClick != null && point.amount > 0.0 && point.range != null) {
+                            appHaptics.confirm()
+                            onBarClick(point)
+                        } else {
+                            appHaptics.segmentTick()
+                        }
+                    }
+                }
         ) {
             val canvasWidth = size.width
             val canvasHeight = size.height
@@ -611,11 +737,24 @@ fun SpendingTrendBarChart(
                     // A clipped bar's amount has to clear the detached cap drawn above it.
                     val valueBaseY = if (clipped) yStart - clipExtra else yStart
 
+                    val isScrubbing = scrubbedIndex != null
+                    val isSelected = scrubbedIndex == index
+                    val barAlpha = if (!isScrubbing || isSelected) 1f else 0.28f
+
+                    if (isSelected) {
+                        drawLine(
+                            color = barColor.copy(alpha = 0.35f),
+                            start = Offset(barCenterX, topLabelSpace),
+                            end = Offset(barCenterX, axisY),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+
                     if (point.amount > 0) {
                         // Every bar gets the same treatment. Bar height already carries the
                         // comparison; recolouring against an average only added a second, weaker
                         // encoding of it.
-                        val topColor = barColor
+                        val topColor = barColor.copy(alpha = barColor.alpha * barAlpha)
                         drawRoundRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
@@ -683,8 +822,8 @@ fun SpendingTrendBarChart(
                     }
 
                     // Amount, above the bar. Zero days get the placeholder line and no number.
-                    if (point.amount > 0 && index % valueStride == 0) {
-                        val valueColor = mutedTextColor
+                    if (!privacyHidden && point.amount > 0 && index % valueStride == 0) {
+                        val valueColor = if (scrubbedIndex == index) barColor else mutedTextColor
                         if (rotateValues) {
                             val valueResult = measuredLabels[index].rotatedValue
                             if (valueResult != null) {

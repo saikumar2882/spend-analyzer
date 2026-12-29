@@ -166,6 +166,15 @@ import com.alpha.spendtracker.ui.screens.SettingsScreen
 import com.alpha.spendtracker.ui.screens.TransactionHistoryScreen
 import com.alpha.spendtracker.ui.theme.MotionDuration
 import com.alpha.spendtracker.ui.theme.MyApplicationTheme
+import com.alpha.spendtracker.ui.theme.rememberAppHaptics
+import com.alpha.spendtracker.ui.components.AiAnalyzingOverlay
+import com.alpha.spendtracker.ui.components.ProvidePrivacyMode
+import com.alpha.spendtracker.ui.components.SaveCelebrationOverlay
+import com.alpha.spendtracker.ui.components.SpendSavedEvent
+import com.alpha.spendtracker.ui.components.SpendSavedOverlay
+import com.alpha.spendtracker.ui.components.ThemeRevealContainer
+import com.alpha.spendtracker.ui.components.formatCurrency
+import com.alpha.spendtracker.ui.components.rememberSpendSoundPlayer
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
@@ -230,15 +239,21 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             val themePref = rememberThemePreference()
-            MyApplicationTheme(
-                themePreference = themePref.value
-            ) {
-                MainContainer(
-                    viewModel = spendViewModel,
-                    themePreference = themePref.value,
-                    onCycleTheme = { themePref.value = themePref.value.next() },
-                    intent = _intentState.value,
-                )
+            ThemeRevealContainer { revealState ->
+                MyApplicationTheme(
+                    themePreference = themePref.value
+                ) {
+                    MainContainer(
+                        viewModel = spendViewModel,
+                        themePreference = themePref.value,
+                        onCycleTheme = {
+                            revealState.trigger {
+                                themePref.value = themePref.value.next()
+                            }
+                        },
+                        intent = _intentState.value,
+                    )
+                }
             }
         }
     }
@@ -459,7 +474,6 @@ fun MainContainer(
     val stringUndoDone = stringResource(R.string.undo_done)
     val stringUndoDeleted = stringResource(R.string.undo_deleted)
     val stringUndoUpdated = stringResource(R.string.undo_updated)
-    val stringUndoSaved = stringResource(R.string.undo_saved)
     val scope = rememberCoroutineScope()
     
     var currentNotification by remember { mutableStateOf<BannerNotification?>(null) }
@@ -549,6 +563,44 @@ fun MainContainer(
     // whichever screen is showing. Runs once per app session; suppression is
     // per-version so a dismissed release is never re-prompted.
     val aiPrefs by viewModel.aiPreferences.collectAsStateWithLifecycle()
+    val appHaptics = rememberAppHaptics()
+    var celebrationKey by remember { mutableIntStateOf(0) }
+    val stringExpenseLogged = stringResource(R.string.expense_logged_title)
+    val stringBillPaid = stringResource(R.string.bill_paid_title)
+    val spendSoundPlayer = rememberSpendSoundPlayer()
+    var spendSavedSeq by remember { mutableIntStateOf(0) }
+    var activeSpendSavedEvent by remember { mutableStateOf<SpendSavedEvent?>(null) }
+    val rootReduceMotion = rememberReduceMotion()
+    fun triggerSpendSavedCelebration(
+        title: String,
+        amountText: String? = null,
+        subtitle: String? = null,
+        onUndo: (() -> Unit)? = null
+    ) {
+        appHaptics.confirm()
+        spendSoundPlayer.playSpendSaved()
+        if (rootReduceMotion) {
+            currentNotification = BannerNotification(
+                message = title,
+                type = NotificationType.SUCCESS,
+                action = onUndo?.let { undo ->
+                    NotificationAction(stringUndo) {
+                        currentNotification = null
+                        undo()
+                    }
+                }
+            )
+        } else {
+            spendSavedSeq++
+            activeSpendSavedEvent = SpendSavedEvent(
+                id = spendSavedSeq.toLong(),
+                title = title,
+                amountText = amountText,
+                subtitle = subtitle,
+                onUndo = onUndo
+            )
+        }
+    }
     val isBiometricAuthenticated by viewModel.isBiometricAuthenticated.collectAsStateWithLifecycle()
     val needsBiometric = aiPrefs.isBiometricEnabled
 
@@ -731,6 +783,7 @@ fun MainContainer(
     var historySearchQuery by rememberSaveable { mutableStateOf("") }
     var historyCategoryFilter by rememberSaveable { mutableStateOf("All") }
     var historyTimeFilter by rememberSaveable { mutableStateOf(TimeFilter.ALL) }
+    var historyDateRangeOverride by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     // Open/closed months of the History and Dues lists. Held here rather than inside the screens:
     // AnimatedContent drops a screen's state on navigation, which reopened months the user had closed.
     val historyMonthChoices = rememberMonthChoices()
@@ -791,6 +844,7 @@ fun MainContainer(
         historySearchQuery = ""
         historyCategoryFilter = "All"
         historyTimeFilter = TimeFilter.ALL
+        historyDateRangeOverride = null
         goToMajor(ActiveView.HISTORY)
     }
 
@@ -1213,6 +1267,7 @@ fun MainContainer(
             }
         }
 
+        ProvidePrivacyMode(enabled = aiPrefs.isPrivacyModeEnabled) {
         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -1555,16 +1610,31 @@ fun MainContainer(
                             spendMorphContentTransform()
                         } else if (reduceMotion) {
                             fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else if (targetState == ActiveView.ADD_SPEND) {
+                            // Modal-style vertical rise when opening Add Spend for a new entry.
+                            val enter = slideInVertically(
+                                animationSpec = tween(420, easing = MotionEasing)
+                            ) { fullHeight -> fullHeight / 5 } +
+                                fadeIn(tween(320, delayMillis = 40, easing = MotionEasing))
+                            val exit = fadeOut(tween(240, easing = MotionEasing))
+                            (enter togetherWith exit).using(androidx.compose.animation.SizeTransform(clip = false))
+                        } else if (initialState == ActiveView.ADD_SPEND) {
+                            // Calm vertical glide back to the underlying screen when closing Add Spend.
+                            val enter = fadeIn(tween(320, easing = MotionEasing))
+                            val exit = slideOutVertically(
+                                animationSpec = tween(360, easing = MotionEasing)
+                            ) { fullHeight -> fullHeight / 6 } +
+                                fadeOut(tween(240, easing = MotionEasing))
+                            (enter togetherWith exit).using(androidx.compose.animation.SizeTransform(clip = false))
                         } else {
-                        // Shared-axis style: a subtle slide along X + fade. Direction follows the
+                        // Shared-axis style: a smooth slide along X + fade. Direction follows the
                         // enum ordinal so moving "forward" slides in from the right, "back" from
-                        // the left. The incoming screen enters from one side while the outgoing one
-                        // exits to the other, giving navigation a spatial feel.
+                        // the left.
                         val forward = targetState.ordinal >= initialState.ordinal
-                        val slideDur = 380
-                        val fadeOutDur = 160
-                        val fadeInDur = 280
-                        val fadeInDelay = 80
+                        val slideDur = 420
+                        val fadeOutDur = 240
+                        val fadeInDur = 340
+                        val fadeInDelay = 60
                         val enter = slideInHorizontally(
                             animationSpec = tween(slideDur, easing = MotionEasing)
                         ) { fullWidth ->
@@ -1598,12 +1668,14 @@ fun MainContainer(
                                 historySearchQuery = ""
                                 historyCategoryFilter = "All"
                                 historyTimeFilter = TimeFilter.ALL
+                                historyDateRangeOverride = null
                                 goToMajor(ActiveView.HISTORY)
                             },
                             onAppClick = { appName ->
                                 historySearchQuery = appName
                                 historyCategoryFilter = "All"
                                 historyTimeFilter = TimeFilter.ALL
+                                historyDateRangeOverride = null
                                 goToMajor(ActiveView.HISTORY)
                             },
                             onLentClick = {
@@ -1613,12 +1685,20 @@ fun MainContainer(
                                 historySearchQuery = ""
                                 historyCategoryFilter = "All"
                                 historyTimeFilter = currentFilter
+                                historyDateRangeOverride = if (currentFilter == TimeFilter.CUSTOM) analyticsState.dateRange else null
                                 goToMajor(ActiveView.HISTORY)
                             },
                             onAiAssistantClick = { showAiHistoryAssistant = true },
                             onNotesClick = { goToMajor(ActiveView.NOTES) },
                             onSettingsClick = { goToMajor(ActiveView.SETTINGS) },
-                            onMarkBillPaid = { bill -> viewModel.markBillAsPaid(bill) },
+                            onMarkBillPaid = { bill ->
+                                triggerSpendSavedCelebration(
+                                    title = stringBillPaid,
+                                    amountText = "${aiPrefs.defaultCurrency}${formatCurrency(bill.amount)}",
+                                    subtitle = bill.name
+                                )
+                                viewModel.markBillAsPaid(bill)
+                            },
                             onRecurringBillsClick = { goToMajor(ActiveView.RECURRING_BILLS) },
                             onEditSpend = { spend ->
                                 editingSpend = spend
@@ -1632,6 +1712,31 @@ fun MainContainer(
                             monthlyBudget = aiPrefs.monthlyBudget,
                             monthlySpent = currentMonthSpent,
                             onUpdateMonthlyBudget = viewModel::updateMonthlyBudget,
+                            onTogglePrivacyMode = { viewModel.updatePrivacyModeEnabled(!aiPrefs.isPrivacyModeEnabled) },
+                            onCategoryClick = { category ->
+                                historySearchQuery = ""
+                                historyCategoryFilter = category
+                                historyTimeFilter = currentFilter
+                                historyDateRangeOverride = if (currentFilter == TimeFilter.CUSTOM) analyticsState.dateRange else null
+                                goToMajor(ActiveView.HISTORY)
+                            },
+                            onPurposeClick = { purpose ->
+                                historySearchQuery = purpose
+                                historyCategoryFilter = "All"
+                                historyTimeFilter = currentFilter
+                                historyDateRangeOverride = if (currentFilter == TimeFilter.CUSTOM) analyticsState.dateRange else null
+                                goToMajor(ActiveView.HISTORY)
+                            },
+                            onTrendBarClick = { point ->
+                                val barRange = point.range
+                                if (barRange != null) {
+                                    historySearchQuery = ""
+                                    historyCategoryFilter = "All"
+                                    historyTimeFilter = TimeFilter.CUSTOM
+                                    historyDateRangeOverride = barRange
+                                    goToMajor(ActiveView.HISTORY)
+                                }
+                            },
                             onWrappedBannerClick = {
                                 wrappedBanner?.let { wrappedMonthKey = SpendRecap.monthKey(it.year, it.month) }
                             },
@@ -1875,6 +1980,7 @@ fun MainContainer(
                                 onRemoveCustomApp = viewModel::removeCustomApp,
                                 onRemoveCustomCategory = viewModel::removeCustomCategory,
                                 onToggleBiometrics = viewModel::updateBiometricEnabled,
+                                onTogglePrivacyMode = viewModel::updatePrivacyModeEnabled,
                                 onToggleE2eEncryption = viewModel::updateE2eEncryptionEnabled,
                                 onAiAssistantClick = { showAiHistoryAssistant = true },
                                 onRecurringBillsClick = { goToMajor(ActiveView.RECURRING_BILLS) },
@@ -1914,7 +2020,7 @@ fun MainContainer(
                             initialSearchQuery = historySearchQuery,
                             initialCategoryFilter = historyCategoryFilter,
                             initialTimeFilter = historyTimeFilter,
-                            initialDateRange = customDateRange,
+                            initialDateRange = historyDateRangeOverride ?: customDateRange,
                             monthlyBudget = aiPrefs.monthlyBudget,
                             monthChoices = historyMonthChoices,
                             calendarState = historyCalendarState,
@@ -1966,7 +2072,18 @@ fun MainContainer(
                             onSave = { newSpend: NewSpend ->
                                 val appName = if (newSpend.preset.id == "other")
                                     newSpend.customAppName.trim() else newSpend.preset.displayName
-                                
+
+                                val closeEditorBehindOverlay: () -> Unit = {
+                                    scope.launch {
+                                        // Let the celebration scrim settle over Add Spend before
+                                        // switching underneath, avoiding competing screen transitions.
+                                        if (!rootReduceMotion) delay(300)
+                                        editingSpend = null
+                                        prefilledBillSpend = null
+                                        activeView = returnTo
+                                    }
+                                }
+
                                 val previous = editingSpend
                                 if (previous != null) {
                                     viewModel.updateSpend(
@@ -1979,11 +2096,20 @@ fun MainContainer(
                                             timestamp = newSpend.timestamp
                                         )
                                     ) { result ->
-                                        // Undo writes the pre-edit values back as a normal update
-                                        // (fresh updatedAt, logged in Update History like any edit).
-                                        notifyUndoable(result, stringUndoUpdated, NotificationType.SUCCESS) {
-                                            viewModel.updateSpend(previous) { notifyUndone(it) }
-                                        }
+                                        result.fold(
+                                            onSuccess = {
+                                                triggerSpendSavedCelebration(
+                                                    title = stringUndoUpdated,
+                                                    amountText = "${aiPrefs.defaultCurrency}${formatCurrency(newSpend.amount)}",
+                                                    subtitle = "$appName · ${newSpend.purpose}",
+                                                    onUndo = { viewModel.updateSpend(previous) { notifyUndone(it) } }
+                                                )
+                                                closeEditorBehindOverlay()
+                                            },
+                                            onFailure = {
+                                                showNotification(it.userMessageOrGeneric(), NotificationType.ERROR)
+                                            }
+                                        )
                                     }
                                 } else {
                                     val newUuid = java.util.UUID.randomUUID().toString()
@@ -1996,16 +2122,22 @@ fun MainContainer(
                                         timestamp = newSpend.timestamp,
                                         uuid = newUuid
                                     ) { result ->
-                                        notifyUndoable(result, stringUndoSaved, NotificationType.SUCCESS) {
-                                            viewModel.undoAddSpend(newUuid) { notifyUndone(it) }
-                                        }
+                                        result.fold(
+                                            onSuccess = {
+                                                triggerSpendSavedCelebration(
+                                                    title = stringExpenseLogged,
+                                                    amountText = "${aiPrefs.defaultCurrency}${formatCurrency(newSpend.amount)}",
+                                                    subtitle = "$appName · ${newSpend.purpose}",
+                                                    onUndo = { viewModel.undoAddSpend(newUuid) { notifyUndone(it) } }
+                                                )
+                                                closeEditorBehindOverlay()
+                                            },
+                                            onFailure = {
+                                                showNotification(it.userMessageOrGeneric(), NotificationType.ERROR)
+                                            }
+                                        )
                                     }
-                                    // No need to manually clear prefilledBillSpend here as it's done in onDismiss
-                                    // and we also clear it below
                                 }
-                                editingSpend = null
-                                prefilledBillSpend = null
-                                activeView = returnTo
                             }
                         ) }
                         }
@@ -2037,8 +2169,20 @@ fun MainContainer(
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
+
+                val isAiProcessing by viewModel.isAiProcessing.collectAsStateWithLifecycle()
+                SaveCelebrationOverlay(triggerKey = celebrationKey)
+                SpendSavedOverlay(
+                    event = activeSpendSavedEvent,
+                    onDismiss = { activeSpendSavedEvent = null }
+                )
+                AiAnalyzingOverlay(
+                    visible = isAiProcessing && !showAiInput,
+                    onCancel = { viewModel.cancelAiInput() }
+                )
             }
         }
+        } // ProvidePrivacyMode
     }
 
         // AI Sheets
@@ -2115,9 +2259,20 @@ fun MainContainer(
                                 timestamp = newSpend.timestamp,
                                 uuid = newUuid
                             ) { result ->
-                                notifyUndoable(result, stringUndoSaved, NotificationType.SUCCESS) {
-                                    viewModel.undoAddSpend(newUuid) { notifyUndone(it) }
-                                }
+                                val resolvedApp = if (newSpend.preset.id == "other") newSpend.customAppName else newSpend.preset.displayName
+                                result.fold(
+                                    onSuccess = {
+                                        triggerSpendSavedCelebration(
+                                            title = stringExpenseLogged,
+                                            amountText = "${aiCurrency}${formatCurrency(newSpend.amount)}",
+                                            subtitle = "$resolvedApp · ${newSpend.purpose}",
+                                            onUndo = { viewModel.undoAddSpend(newUuid) { notifyUndone(it) } }
+                                        )
+                                    },
+                                    onFailure = {
+                                        showNotification(it.userMessageOrGeneric(), NotificationType.ERROR)
+                                    }
+                                )
                             }
                             finishAiConfirmation()
                         },
@@ -2138,13 +2293,21 @@ fun MainContainer(
                         onConfirm = { newSpends ->
                             val drafts = newSpends.map { it.toDraft(java.util.UUID.randomUUID().toString()) }
                             viewModel.addSpends(drafts) { result ->
-                                notifyUndoable(
-                                    result,
-                                    resources.getQuantityString(R.plurals.undo_saved_many, drafts.size, drafts.size),
-                                    NotificationType.SUCCESS
-                                ) { savedUuids ->
-                                    viewModel.undoAddSpends(savedUuids) { notifyUndone(it) }
-                                }
+                                result.fold(
+                                    onSuccess = { savedUuids ->
+                                        val totalBatch = drafts.sumOf { it.amount }
+                                        val summaryTitle = resources.getQuantityString(R.plurals.undo_saved_many, drafts.size, drafts.size)
+                                        triggerSpendSavedCelebration(
+                                            title = summaryTitle,
+                                            amountText = "${aiCurrency}${formatCurrency(totalBatch)}",
+                                            subtitle = stringExpenseLogged,
+                                            onUndo = { viewModel.undoAddSpends(savedUuids) { notifyUndone(it) } }
+                                        )
+                                    },
+                                    onFailure = {
+                                        showNotification(it.userMessageOrGeneric(), NotificationType.ERROR)
+                                    }
+                                )
                             }
                             finishAiConfirmation()
                         },

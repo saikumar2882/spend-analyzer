@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -91,6 +95,7 @@ import com.alpha.spendtracker.ui.theme.rememberReduceMotion
 import com.alpha.spendtracker.ui.theme.rememberWindowWidthSizeClass
 import com.alpha.spendtracker.ui.viewmodel.SpendingAnalytics
 import com.alpha.spendtracker.ui.viewmodel.TimeFilter
+import com.alpha.spendtracker.ui.viewmodel.TrendPoint
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,6 +126,10 @@ fun DashboardScreen(
     monthlyBudget: Double = 0.0,
     monthlySpent: Double = 0.0,
     onUpdateMonthlyBudget: (Double) -> Unit = {},
+    onTogglePrivacyMode: () -> Unit = {},
+    onCategoryClick: (String) -> Unit = {},
+    onPurposeClick: (String) -> Unit = {},
+    onTrendBarClick: (TrendPoint) -> Unit = {},
     onWrappedBannerClick: () -> Unit = {},
     onWrappedBannerDismiss: () -> Unit = {}
 ) {
@@ -256,15 +265,32 @@ fun DashboardScreen(
                     val periodDeltaPct = if (currentFilter != TimeFilter.ALL && analytics.previousPeriodTotal > 0.0) {
                         ((analytics.totalAmount - analytics.previousPeriodTotal) / analytics.previousPeriodTotal) * 100.0
                     } else null
-                    TotalSpentHeroCard(
-                        filterType = currentFilter,
-                        totalAmount = analytics.totalAmount,
-                        transactionCount = analytics.transactionCount,
-                        dateRange = analytics.dateRange,
-                        periodDeltaPct = periodDeltaPct,
-                        onLentClick = onLentClick,
-                        onTransactionsClick = onTransactionsClick
-                    )
+                    val heroScrollProgress by remember {
+                        derivedStateOf {
+                            if (lazyListState.firstVisibleItemIndex > 2) 1f
+                            else (lazyListState.firstVisibleItemScrollOffset / 520f).coerceIn(0f, 1f)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            translationY = heroScrollProgress * 18f
+                            val scaleFactor = 1f - (heroScrollProgress * 0.03f)
+                            scaleX = scaleFactor
+                            scaleY = scaleFactor
+                            alpha = 1f - (heroScrollProgress * 0.14f)
+                        }
+                    ) {
+                        TotalSpentHeroCard(
+                            filterType = currentFilter,
+                            totalAmount = analytics.totalAmount,
+                            transactionCount = analytics.transactionCount,
+                            dateRange = analytics.dateRange,
+                            periodDeltaPct = periodDeltaPct,
+                            onTogglePrivacy = onTogglePrivacyMode,
+                            onLentClick = onLentClick,
+                            onTransactionsClick = onTransactionsClick
+                        )
+                    }
                 }
 
                 if (analytics.transactionCount > 0) {
@@ -275,12 +301,9 @@ fun DashboardScreen(
                             categoryBreakdown = analytics.categoryBreakdown,
                             purposeBreakdown = analytics.purposeBreakdown,
                             trendPoints = analytics.trendPoints,
-                            onCategoryClick = { category ->
-                                onShowNotification("Filtering by $category", NotificationType.INFO)
-                            },
-                            onPurposeClick = { purpose ->
-                                onShowNotification("Filtering by $purpose", NotificationType.INFO)
-                            },
+                            onCategoryClick = onCategoryClick,
+                            onPurposeClick = onPurposeClick,
+                            onTrendBarClick = onTrendBarClick,
                             onViewAllClick = onShowAllClick
                         )
                     }
@@ -397,6 +420,7 @@ fun DashboardScreen(
                             transactionCount = analytics.transactionCount,
                             dateRange = analytics.dateRange,
                             periodDeltaPct = periodDeltaPct,
+                            onTogglePrivacy = onTogglePrivacyMode,
                             onLentClick = onLentClick,
                             onTransactionsClick = onTransactionsClick
                         )
@@ -410,12 +434,9 @@ fun DashboardScreen(
                                 categoryBreakdown = analytics.categoryBreakdown,
                                 purposeBreakdown = analytics.purposeBreakdown,
                                 trendPoints = analytics.trendPoints,
-                                onCategoryClick = { category ->
-                                    onShowNotification("Filtering by $category", NotificationType.INFO)
-                                },
-                                onPurposeClick = { purpose ->
-                                    onShowNotification("Filtering by $purpose", NotificationType.INFO)
-                                },
+                                onCategoryClick = onCategoryClick,
+                                onPurposeClick = onPurposeClick,
+                                onTrendBarClick = onTrendBarClick,
                                 onViewAllClick = onShowAllClick
                             )
                         }
@@ -519,11 +540,10 @@ fun DashboardScreen(
             exit = fadeOut(tween(headerDur)) + slideOutVertically(tween(headerDur)) { -it / 2 },
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
-                tonalElevation = 6.dp,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
                     .statusBarsPadding()
             ) {
                 Row(
@@ -577,6 +597,9 @@ fun DashboardScreen(
                         )
                     }
                 }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
             }
         }
     }

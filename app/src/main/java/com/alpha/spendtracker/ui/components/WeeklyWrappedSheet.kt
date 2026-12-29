@@ -175,6 +175,7 @@ fun WeeklyWrappedSheet(
 
             Box(
                 modifier = Modifier
+                    .interactiveFoilTilt()
                     .drawWithContent {
                         cardLayer.record { this@drawWithContent.drawContent() }
                         drawLayer(cardLayer)

@@ -7,6 +7,9 @@ Outputs crisp, theme-aware Lottie JSON files to app/src/main/res/raw/:
   - anim_auth_hero.json     (360x260, 60fps, 180 frames / 3.0s, seamless loop)
   - anim_email_verify.json  (240x240, 60fps, 150 frames / 2.5s, seamless loop)
   - anim_verify_success.json(240x240, 60fps, 78 frames / 1.3s, one-shot)
+  - anim_spend_saved.json   (320x320, 60fps, 84 frames / 1.4s, one-shot)
+  - anim_loading.json       (200x200, 60fps, 90 frames / 1.5s, seamless loop)
+  - sound_spend_saved.wav   (44.1kHz mono PCM, ~0.82s soft payment confirmation chime)
 
 Run anytime to regenerate:
   python3 scripts/generate_lottie_animations.py
@@ -17,6 +20,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import struct
+import wave
 from pathlib import Path
 from typing import Any, List, Sequence, Tuple
 
@@ -34,12 +39,13 @@ def hex_to_rgba(h: str, alpha: float = 1.0) -> List[float]:
     ]
 
 
-INDIGO = hex_to_rgba("#6E5BE8")      # BrandGradientStart
-VIOLET = hex_to_rgba("#9B52D6")      # BrandGradientMid
-PERIWINKLE = hex_to_rgba("#9D8BFF")  # DarkBrand
-ROSE = hex_to_rgba("#E0608F")        # BrandGradientEnd
-MINT = hex_to_rgba("#3FE0C4")        # BrandAccentMint
-AMBER = hex_to_rgba("#FBBF24")       # DarkWarningAmber
+# Clean minimal monochrome-violet palette matching Color.kt (DarkPrimary/LightPrimary + neutrals)
+INDIGO = hex_to_rgba("#5D45E8")      # LightPrimary (deep indigo-violet)
+VIOLET = hex_to_rgba("#7C6CF0")      # Calm mid violet (no magenta)
+PERIWINKLE = hex_to_rgba("#9D8BFF")  # DarkPrimary (soft periwinkle)
+ROSE = hex_to_rgba("#B8ACFF")        # Soft lavender highlight (replaces pink/rose)
+MINT = hex_to_rgba("#CFC9F7")        # Pale lilac neutral (replaces neon mint/cyan)
+AMBER = hex_to_rgba("#E4E0FA")       # Whisper violet-white (replaces amber confetti)
 WHITE = hex_to_rgba("#FFFFFF")
 DEEP_CARD = hex_to_rgba("#161A28")   # Default dark card (dynamically tinted in Compose)
 DEEP_CARD_2 = hex_to_rgba("#1F2336") # Secondary elevated glass card
@@ -466,35 +472,7 @@ def build_app_launch() -> dict:
     ))
     ind += 1
 
-    # Rising luminous trend node at end of chart line
-    node_p = [cx + 52, cy - 30, 0]
-    node_s = anim_vec([
-        (0, [0, 0, 100], EASE_LINEAR),
-        (36, [0, 0, 100], EASE_SPRING),
-        (52, [130, 130, 100], EASE_IN_OUT),
-        (68, [100, 100, 100], None),
-    ])
-    layers.append(shape_layer(
-        ind, "TrendNode",
-        [
-            group("NodeRing", [
-                shape_ellipse(26, 26),
-                shape_fill(MINT, opacity=anim_scalar([(36, 0, EASE_OUT_CUBIC), (46, 40, EASE_IN_OUT), (70, 22, None)])),
-            ]),
-            group("NodeCore", [
-                shape_ellipse(12, 12),
-                shape_fill(MINT, nm="AccentMint"),
-            ]),
-            group("NodeCenter", [
-                shape_ellipse(5, 5),
-                shape_fill(WHITE),
-            ]),
-        ],
-        OP, ks=transform(p=node_p, s=node_s),
-    ))
-    ind += 1
-
-    # Sleek rising Bezier trend line drawn across the bars inside the card
+    # Hero card transform (shared parent for trend node, trend line, bars, and chrome)
     trend_parent = ind
     card_s = anim_vec([
         (0, [35, 35, 100], EASE_SPRING),
@@ -516,13 +494,41 @@ def build_app_launch() -> dict:
         (12, 100, None),
     ])
 
+    # Rising luminous trend node at end of chart line (parented to HeroCard so it moves in lockstep)
+    node_p = [48, -22, 0]
+    node_s = anim_vec([
+        (0, [0, 0, 100], EASE_LINEAR),
+        (36, [0, 0, 100], EASE_SPRING),
+        (52, [130, 130, 100], EASE_IN_OUT),
+        (68, [100, 100, 100], None),
+    ])
     layers.append(shape_layer(
-        ind + 1, "TrendLine",
+        ind + 1, "TrendNode",
+        [
+            group("NodeRing", [
+                shape_ellipse(20, 20),
+                shape_fill(MINT, opacity=anim_scalar([(36, 0, EASE_OUT_CUBIC), (46, 40, EASE_IN_OUT), (70, 22, None)])),
+            ]),
+            group("NodeCore", [
+                shape_ellipse(10, 10),
+                shape_fill(MINT, nm="AccentMint"),
+            ]),
+            group("NodeCenter", [
+                shape_ellipse(4, 4),
+                shape_fill(WHITE),
+            ]),
+        ],
+        OP, ks=transform(p=node_p, s=node_s), parent=trend_parent,
+    ))
+
+    # Sleek rising Bezier trend line floating cleanly ABOVE the bars inside the card
+    layers.append(shape_layer(
+        ind + 2, "TrendLine",
         [group("TrendPathGrp", [
             shape_path(
-                vertices=[(-52, 16), (-18, 2), (16, -6), (52, -30)],
-                in_tangents=[(0, 0), (-12, 6), (-12, -2), (-14, 12)],
-                out_tangents=[(14, -4), (12, -6), (14, 2), (0, 0)],
+                vertices=[(-48, 12), (-16, -2), (16, -10), (48, -22)],
+                in_tangents=[(0, 0), (-12, 4), (-12, 2), (-12, 5)],
+                out_tangents=[(12, -4), (12, -4), (12, -2), (0, 0)],
                 closed=False,
                 nm="Curve",
             ),
@@ -532,23 +538,22 @@ def build_app_launch() -> dict:
             ),
             shape_grad_stroke(
                 [(0.0, INDIGO), (0.5, PERIWINKLE), (1.0, MINT)],
-                [-52, 16], [52, -30],
-                width=5.5,
+                [-48, 12], [48, -22],
+                width=4.5,
                 nm="TrendStroke",
             ),
         ])],
         OP, parent=trend_parent,
     ))
 
-    # Three staggered rising analytics bars inside the card
+    # Three staggered rising analytics bars seated below the trend line with generous clearance
     bar_specs = [
-        (-36, 38, 16, 34, INDIGO, 14, 34),
-        (-2, 38, 16, 54, VIOLET, 18, 38),
-        (32, 38, 16, 72, MINT, 22, 42),
+        (-32, 41, 18, 20, INDIGO, 14, 34),
+        (0, 41, 18, 32, VIOLET, 18, 38),
+        (32, 41, 18, 44, MINT, 22, 42),
     ]
     for idx_b, (bx, by, bw, bh, bcol, t0, t1) in enumerate(bar_specs):
         # Animate height by scaling from bottom anchor (0, bh/2)
-        sy = anim_scalar([(0, 0, EASE_LINEAR), (t0, 0, EASE_SPRING), (t1, 100, None)])
         bar_tr = transform(
             p=[bx, by, 0],
             a=[0, bh / 2, 0],
@@ -559,7 +564,7 @@ def build_app_launch() -> dict:
             ]),
         )
         layers.append(shape_layer(
-            ind + 2 + idx_b, f"Bar_{idx_b}",
+            ind + 3 + idx_b, f"Bar_{idx_b}",
             [group(f"BarGrp_{idx_b}", [
                 shape_rect(bw, bh, r=6, p=[0, 0]),
                 shape_fill(bcol, nm="AccentMint" if idx_b == 2 else f"BarColor_{idx_b}"),
@@ -567,51 +572,51 @@ def build_app_launch() -> dict:
             OP, parent=trend_parent,
         ))
 
-    # Card header pill accent line & mini dots
+    # Card header pill accent line, status dot & chart baseline
     layers.append(shape_layer(
-        ind + 5, "CardChrome",
+        ind + 6, "CardChrome",
         [
             group("HeaderBar", [
-                shape_rect(42, 6, r=3, p=[-26, -34]),
+                shape_rect(44, 6, r=3, p=[-28, -44]),
                 shape_fill(PERIWINKLE, opacity=55, nm="PrimaryTint"),
             ]),
             group("HeaderDot", [
-                shape_ellipse(7, 7, p=[40, -34]),
+                shape_ellipse(7, 7, p=[48, -44]),
                 shape_fill(ROSE, opacity=95, nm="AccentRose"),
             ]),
             group("Baseline", [
-                shape_rect(96, 3, r=1.5, p=[-2, 40]),
+                shape_rect(108, 3, r=1.5, p=[0, 44]),
                 shape_fill(TRACK_SOFT, opacity=50, nm="Track"),
             ]),
         ],
         OP, parent=trend_parent,
     ))
 
-    # Primary card slab (acts as parent for bars, chrome, and trend line)
+    # Primary card slab (acts as parent for node, trend line, bars, and chrome)
     layers.append(shape_layer(
         trend_parent, "HeroCard",
         [
             group("CardEdge", [
-                shape_rect(144, 114, r=24),
+                shape_rect(156, 124, r=24),
                 shape_grad_stroke(
                     [(0.0, INDIGO), (0.5, VIOLET), (1.0, ROSE)],
-                    [-72, -57], [72, 57],
+                    [-78, -62], [78, 62],
                     width=3.5,
                     nm="PrimaryStroke",
                 ),
             ]),
             group("CardFill", [
-                shape_rect(144, 114, r=24),
+                shape_rect(156, 124, r=24),
                 shape_fill(DEEP_CARD, opacity=96, nm="CardBody"),
             ]),
             group("CardShadow", [
-                shape_rect(136, 108, r=24, p=[0, 12]),
+                shape_rect(148, 118, r=24, p=[0, 12]),
                 shape_fill(INDIGO, opacity=22, nm="GlowFill"),
             ]),
         ],
         OP, ks=transform(p=card_p, s=card_s, r=card_r, o=card_o),
     ))
-    ind += 6
+    ind += 7
 
     # Comet arc racing smoothly along the circular orbital track
     layers.append(shape_layer(
@@ -806,10 +811,10 @@ def build_auth_hero() -> dict:
     ])
     main_r = anim_scalar(sine_keyframes(OP, 8, 0.0, 1.8, phase=0.0))
 
-    # Shimmering comet traveling cleanly along the card's trend curve
-    curve_verts = [(-60, 18), (-26, 2), (8, 8), (36, -16), (62, -26)]
-    curve_in = [(0, 0), (-12, 8), (-12, -2), (-10, 8), (-10, 4)]
-    curve_out = [(14, -4), (12, -6), (10, 2), (10, -8), (0, 0)]
+    # Shimmering comet traveling cleanly along the card's trend curve (strictly above bars & below header)
+    curve_verts = [(-56, 10), (-22, -2), (12, 2), (40, -14), (60, -20)]
+    curve_in = [(0, 0), (-12, 5), (-12, -2), (-10, 6), (-8, 2)]
+    curve_out = [(12, -4), (12, -4), (10, 0), (8, -4), (0, 0)]
 
     layers.append(shape_layer(
         ind + 1, "LiveCurveShimmer",
@@ -820,14 +825,14 @@ def build_auth_hero() -> dict:
                     start=anim_scalar([(0, 0, EASE_LINEAR), (30, 0, EASE_IN_OUT), (150, 100, EASE_LINEAR), (180, 100, None)]),
                     end=anim_scalar([(0, 0, EASE_IN_OUT), (120, 100, EASE_LINEAR), (180, 100, None)]),
                 ),
-                shape_stroke(MINT, width=4.0, opacity=95, nm="AccentMint"),
+                shape_stroke(MINT, width=3.6, opacity=95, nm="AccentMint"),
             ]),
             group("BaseCurve", [
                 shape_path(curve_verts, closed=False, in_tangents=curve_in, out_tangents=curve_out),
                 shape_grad_stroke(
                     [(0.0, INDIGO), (0.55, PERIWINKLE), (1.0, MINT)],
-                    [-60, 18], [62, -26],
-                    width=3.0,
+                    [-56, 10], [60, -20],
+                    width=2.8,
                     opacity=55,
                     nm="PrimaryStroke",
                 ),
@@ -836,13 +841,13 @@ def build_auth_hero() -> dict:
         OP, parent=main_ind,
     ))
 
-    # 4 living vertical telemetry bars breathing subtly inside the card
+    # 4 living vertical telemetry bars breathing cleanly below the trend curve
     bar_items = []
     bar_defs = [
-        (-48, 22, 16, 26, INDIGO, 0.0),
-        (-20, 22, 16, 40, VIOLET, 1.3),
-        (8, 22, 16, 32, ROSE, 2.6),
-        (36, 22, 16, 52, MINT, 3.9),
+        (-48, 21.5, 16, 18, INDIGO, 0.0),
+        (-20, 21.5, 16, 28, VIOLET, 1.3),
+        (8, 21.5, 16, 22, ROSE, 2.6),
+        (36, 21.5, 16, 36, MINT, 3.9),
     ]
     for i, (bx, by, bw, bh, bcol, ph) in enumerate(bar_defs):
         sy_vals = sine_keyframes(OP, 8, 86.0, 14.0, phase=ph)
@@ -853,28 +858,28 @@ def build_auth_hero() -> dict:
         ], tr=transform(p=[bx + 6, by + 20, 0], a=[0, bh / 2, 0], s=s_vec)))
     layers.append(shape_layer(ind + 2, "TelemetryBars", bar_items, OP, parent=main_ind))
 
-    # Minimal card header details (status pill + two hairline chips)
+    # Minimal card header details (status pill + two hairline chips + baseline track)
     layers.append(shape_layer(
         ind + 3, "MainCardDetails",
         [
             group("TopBar", [
-                shape_rect(54, 7, r=3.5, p=[-38, -36]),
+                shape_rect(54, 7, r=3.5, p=[-38, -40]),
                 shape_fill(PERIWINKLE, opacity=75, nm="PrimaryTint"),
             ]),
             group("TopSub", [
-                shape_rect(34, 5, r=2.5, p=[-48, -23]),
+                shape_rect(34, 5, r=2.5, p=[-48, -29]),
                 shape_fill(TRACK_SOFT, opacity=55, nm="Track"),
             ]),
             group("LivePill", [
-                shape_rect(26, 12, r=6, p=[48, -35]),
+                shape_rect(26, 12, r=6, p=[48, -39]),
                 shape_fill(MINT, opacity=anim_scalar(sine_keyframes(OP, 8, 26.0, 14.0))),
             ]),
             group("LiveDot", [
-                shape_ellipse(5, 5, p=[48, -35]),
+                shape_ellipse(5, 5, p=[48, -39]),
                 shape_fill(MINT, nm="AccentMint"),
             ]),
             group("BottomTrack", [
-                shape_rect(128, 2.5, r=1.25, p=[0, 44]),
+                shape_rect(128, 2.5, r=1.25, p=[0, 44.5]),
                 shape_fill(TRACK_SOFT, opacity=45, nm="Track"),
             ]),
         ],
@@ -1285,6 +1290,328 @@ def build_verify_success() -> dict:
 
 
 # ============================================================================
+# 5. anim_spend_saved.json — GPay/Paytm-style spend logged burst (320x320, 84f)
+# ============================================================================
+
+def build_spend_saved() -> dict:
+    W, H, FR, OP = 320, 320, 60, 84
+    cx, cy = W / 2, H / 2
+    layers: List[dict] = []
+    ind = 1
+
+    # 8 delicate minimal radial ticks shooting softly outward right as the check lands
+    ray_items = []
+    for i in range(8):
+        ang = math.radians(i * 45)
+        x0, y0 = math.cos(ang) * 78, math.sin(ang) * 78
+        x1, y1 = math.cos(ang) * (104 if i % 2 == 0 else 95), math.sin(ang) * (104 if i % 2 == 0 else 95)
+        ray_col = PERIWINKLE if i % 2 == 0 else MINT
+        ray_items.append(group(f"Ray_{i}", [
+            shape_path([(x0, y0), (x1, y1)], closed=False),
+            shape_trim(
+                start=anim_scalar([(18, 0, EASE_LINEAR), (30, 0, EASE_OUT_EXPO), (52, 100, None)]),
+                end=anim_scalar([(18, 0, EASE_OUT_EXPO), (38, 100, None)]),
+            ),
+            shape_stroke(ray_col, width=2.8 if i % 2 == 0 else 2.2, opacity=anim_scalar([
+                (18, 0, EASE_LINEAR), (24, 72, EASE_LINEAR), (42, 48, EASE_IN_CUBIC), (52, 0, None),
+            ])),
+        ]))
+    layers.append(shape_layer(ind, "BurstRays", ray_items, OP, ks=transform(p=[cx, cy, 0])))
+    ind += 1
+
+    # Crisp white checkmark drawn smoothly via Trim Paths inside the medallion
+    layers.append(shape_layer(
+        ind, "Checkmark",
+        [group("CheckGrp", [
+            shape_path([(-26, 2), (-7, 21), (28, -19)], closed=False, nm="Check"),
+            shape_trim(
+                start=0,
+                end=anim_scalar([(0, 0, EASE_LINEAR), (14, 0, EASE_OUT_EXPO), (36, 100, None)]),
+            ),
+            shape_stroke(WHITE, width=9.5, cap=2, join=2),
+        ])],
+        OP, ks=transform(
+            p=[cx, cy, 0],
+            s=anim_vec([
+                (0, [74, 74, 100], EASE_LINEAR),
+                (14, [74, 74, 100], EASE_SPRING_SOFT),
+                (38, [104, 104, 100], EASE_IN_OUT),
+                (52, [100, 100, 100], None),
+            ]),
+        ),
+    ))
+    ind += 1
+
+    # Subtle inner hairline rim for polish
+    layers.append(shape_layer(
+        ind, "MedallionRim",
+        [group("RimGrp", [
+            shape_ellipse(116, 116),
+            shape_stroke(WHITE, width=1.6, opacity=24),
+        ])],
+        OP, ks=transform(
+            p=[cx, cy, 0],
+            s=anim_vec([
+                (0, [0, 0, 100], EASE_SPRING_SOFT),
+                (26, [106, 106, 100], EASE_IN_OUT),
+                (40, [100, 100, 100], None),
+            ]),
+        ),
+    ))
+    ind += 1
+
+    # Clean monochrome-violet medallion springing smoothly into center
+    layers.append(shape_layer(
+        ind, "SuccessMedallion",
+        [group("Medallion", [
+            shape_ellipse(128, 128),
+            shape_grad_fill(
+                [(0.0, INDIGO), (1.0, VIOLET)],
+                [-64, -64], [64, 64],
+            ),
+        ])],
+        OP, ks=transform(
+            p=[cx, cy, 0],
+            s=anim_vec([
+                (0, [0, 0, 100], EASE_SPRING_SOFT),
+                (24, [107, 107, 100], EASE_IN_OUT),
+                (40, [100, 100, 100], None),
+            ]),
+        ),
+    ))
+    ind += 1
+
+    # Thin outer ring sweeping calmly to a full circle
+    layers.append(shape_layer(
+        ind, "ProgressRing",
+        [group("RingGrp", [
+            shape_ellipse(162, 162),
+            shape_trim(
+                start=0,
+                end=anim_scalar([(0, 0, EASE_OUT_EXPO), (32, 100, None)]),
+                offset=-90,
+            ),
+            shape_grad_stroke([(0.0, INDIGO), (1.0, PERIWINKLE)], [-81, -81], [81, 81], width=3.2, opacity=76),
+        ])],
+        OP, ks=transform(p=[cx, cy, 0]),
+    ))
+    ind += 1
+
+    # Delicate expanding hairline ripples
+    for r_idx, (t0, t1, w) in enumerate([(12, 54, 2.0), (22, 68, 1.4)]):
+        layers.append(shape_layer(
+            ind, f"Shockwave_{r_idx}",
+            [group(f"Sw_{r_idx}", [
+                shape_ellipse(208, 208),
+                shape_stroke(PERIWINKLE, width=w),
+            ])],
+            OP, ks=transform(
+                p=[cx, cy, 0],
+                s=anim_vec([(t0, [56, 56, 100], EASE_OUT_EXPO), (t1, [128, 128, 100], None)]),
+                o=anim_scalar([(0, 0, EASE_LINEAR), (t0, 42, EASE_OUT_CUBIC), (t1, 0, None)]),
+            ),
+        ))
+        ind += 1
+
+    # Whisper-soft ambient halo behind the medallion
+    layers.append(shape_layer(
+        ind, "AmbientBloom",
+        [group("Bloom", [
+            shape_ellipse(224, 224),
+            shape_fill(PERIWINKLE, opacity=18),
+        ])],
+        OP, ks=transform(
+            p=[cx, cy, 0],
+            s=anim_vec([(0, [36, 36, 100], EASE_OUT_EXPO), (28, [104, 104, 100], EASE_IN_OUT), (84, [96, 96, 100], None)]),
+            o=anim_scalar([(0, 0, EASE_OUT_CUBIC), (20, 26, EASE_IN_OUT), (84, 10, None)]),
+        ),
+    ))
+
+    return make_comp("SpendlySpendSaved", W, H, FR, OP, layers)
+
+
+# ============================================================================
+# 6. anim_loading.json — Minimal orbital loading loop (200x200, 60fps, 90f)
+# ============================================================================
+
+def build_loading() -> dict:
+    W, H, FR, OP = 200, 200, 60, 90
+    cx, cy = W / 2, H / 2
+    layers: List[dict] = []
+    ind = 1
+
+    # Three calm monochrome breathing dots in the center
+    dot_specs = [(-22, PERIWINKLE, 0.0), (0, PERIWINKLE, 2.094), (22, PERIWINKLE, 4.189)]
+    for i, (dx, col, phase) in enumerate(dot_specs):
+        dy_keys = sine_keyframes(OP, 8, 0.0, 5.0, phase=phase)
+        sc_keys = sine_keyframes(OP, 8, 92.0, 14.0, phase=phase)
+        layers.append(shape_layer(
+            ind, f"PulseDot_{i}",
+            [group(f"Dot_{i}", [shape_ellipse(11, 11), shape_fill(col)])],
+            OP, ks=transform(
+                p=anim_vec([(t, [cx + dx, cy + v, 0], e) for t, v, e in dy_keys]),
+                s=anim_vec([(t, [v, v, 100], e) for t, v, e in sc_keys]),
+                o=anim_scalar(sine_keyframes(OP, 8, 66.0, 28.0, phase=phase)),
+            ),
+        ))
+        ind += 1
+
+    # Single clean sweeping arc around the minimal orbital track
+    layers.append(shape_layer(
+        ind, "OuterComet",
+        [group("CometGrp", [
+            shape_ellipse(140, 140),
+            shape_trim(
+                start=0,
+                end=34,
+                offset=anim_scalar([(0, -90, EASE_LINEAR), (90, 270, None)]),
+            ),
+            shape_grad_stroke([(0.0, INDIGO), (1.0, PERIWINKLE)], [-70, -70], [70, 70], width=5.5),
+        ])],
+        OP, ks=transform(p=[cx, cy, 0]),
+    ))
+    ind += 1
+
+    # Clean hairline orbital track (retinted dynamically by AuthMotion/SpendMotionOverlays)
+    layers.append(shape_layer(
+        ind, "OrbitTrack",
+        [group("TrackGrp", [
+            shape_ellipse(140, 140),
+            shape_stroke(TRACK_SOFT, width=3.0, opacity=34, nm="Track"),
+        ])],
+        OP, ks=transform(p=[cx, cy, 0]),
+    ))
+    ind += 1
+
+    # Whisper-soft breathing halo
+    layers.append(shape_layer(
+        ind, "CoreHalo",
+        [group("Halo", [
+            shape_ellipse(126, 126),
+            shape_fill(PERIWINKLE, opacity=12, nm="PrimaryGlow"),
+        ])],
+        OP, ks=transform(
+            p=[cx, cy, 0],
+            s=anim_vec([(t, [v, v, 100], e) for t, v, e in sine_keyframes(OP, 8, 95.0, 6.0)]),
+            o=anim_scalar(sine_keyframes(OP, 8, 20.0, 10.0)),
+        ),
+    ))
+
+    return make_comp("SpendlyLoading", W, H, FR, OP, layers)
+
+
+# ============================================================================
+# 7. sound_spend_saved.wav — Warm GPay/Paytm-inspired ascending chime
+# ============================================================================
+
+def build_spend_saved_chime(target: Path) -> int:
+    """Synthesize a warm, plush stereo ascending-fifth payment chime (pure stdlib).
+
+    Designed for small phone speakers: velvety cosine attacks, low-mid warmth (no shrill
+    upper harmonics), subtle stereo chorus width, multi-tap room shimmer, and a gentle
+    low-pass rolloff normalized to -6 dBFS.
+    """
+    sample_rate = 44100
+    duration_s = 1.45
+    total_samples = int(sample_rate * duration_s)
+
+    # Warm C-major / ascending-fifth bell bloom (calm, rounded, Apple Pay / GPay character)
+    # (start_s, freq_hz, gain, decay_s, pan[-1..1], body_sub_gain)
+    notes = [
+        (0.00, 523.25, 0.56, 0.62, -0.18, 0.14),  # C5 with soft C4 body warmth
+        (0.11, 783.99, 0.64, 0.78,  0.18, 0.08),  # G5 resonant ascending fifth
+        (0.16, 659.25, 0.24, 0.70,  0.00, 0.05),  # E5 gentle major-triad cushion
+    ]
+
+    left = [0.0] * total_samples
+    right = [0.0] * total_samples
+
+    for start_s, freq, gain, decay_s, pan, sub_gain in notes:
+        start_i = int(start_s * sample_rate)
+        attack_i = int(0.022 * sample_rate)  # 22ms velvety cosine onset (zero click)
+        pan_l = math.cos((pan + 1.0) * math.pi * 0.25)
+        pan_r = math.sin((pan + 1.0) * math.pi * 0.25)
+        # Tiny stereo chorus detune for natural acoustic width
+        freq_l = freq - 0.9
+        freq_r = freq + 0.9
+        for i in range(start_i, total_samples):
+            dt = (i - start_i) / sample_rate
+            if dt > decay_s * 3.0:
+                break
+            rel = i - start_i
+            if rel < attack_i:
+                attack = 0.5 * (1.0 - math.cos(math.pi * rel / attack_i))
+            else:
+                attack = 1.0
+            # Two-stage warm acoustic decay (soft bloom + lingering glass tail)
+            env = attack * (0.72 * math.exp(-dt / (decay_s * 0.34)) + 0.28 * math.exp(-dt / (decay_s * 0.85)))
+            h2_env = math.exp(-dt / 0.11)  # Gentle warmth fades fast so tail stays pure
+            vl = (
+                math.sin(2.0 * math.pi * freq_l * dt)
+                + 0.11 * h2_env * math.sin(2.0 * math.pi * freq_l * 2.0 * dt)
+                + sub_gain * math.sin(2.0 * math.pi * (freq * 0.5) * dt)
+            )
+            vr = (
+                math.sin(2.0 * math.pi * freq_r * dt)
+                + 0.11 * h2_env * math.sin(2.0 * math.pi * freq_r * 2.0 * dt)
+                + sub_gain * math.sin(2.0 * math.pi * (freq * 0.5) * dt)
+            )
+            left[i] += vl * gain * env * pan_l
+            right[i] += vr * gain * env * pan_r
+
+    # Subtle stereo room-reverb tap network for airy warmth without muddiness
+    taps = [
+        (0.067, 0.20, 0.10),
+        (0.113, 0.10, 0.18),
+        (0.179, 0.13, 0.08),
+        (0.251, 0.07, 0.11),
+        (0.367, 0.06, 0.06),
+    ]
+    rev_l = list(left)
+    rev_r = list(right)
+    for delay_s, gl, gr in taps:
+        d = int(delay_s * sample_rate)
+        for i in range(d, total_samples):
+            rev_l[i] += right[i - d] * gl
+            rev_r[i] += left[i - d] * gr
+    left, right = rev_l, rev_r
+
+    # Gentle 1-pole low-pass filter (~2100 Hz) to eliminate phone-speaker harshness
+    fc = 2100.0
+    alpha = 1.0 - math.exp(-2.0 * math.pi * fc / sample_rate)
+    lp_l = lp_r = 0.0
+    for i in range(total_samples):
+        lp_l += alpha * (left[i] - lp_l)
+        lp_r += alpha * (right[i] - lp_r)
+        left[i] = lp_l
+        right[i] = lp_r
+
+    # Smooth cosine fade-out on last 140ms so tail ends in pure silence
+    fade_len = int(0.14 * sample_rate)
+    for k in range(fade_len):
+        idx = total_samples - fade_len + k
+        g = 0.5 * (1.0 + math.cos(math.pi * k / fade_len))
+        left[idx] *= g
+        right[idx] *= g
+
+    peak = max(max(abs(x) for x in left), max(abs(x) for x in right)) or 1.0
+    scale = (0.50 / peak) * 32767.0  # -6 dBFS clean headroom
+    interleaved = bytearray(total_samples * 4)
+    for i in range(total_samples):
+        sl = max(-32767, min(32767, int(left[i] * scale)))
+        sr = max(-32767, min(32767, int(right[i] * scale)))
+        struct.pack_into("<hh", interleaved, i * 4, sl, sr)
+
+    with wave.open(str(target), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(interleaved)
+
+    return target.stat().st_size
+
+
+# ============================================================================
 # Validation & export
 # ============================================================================
 
@@ -1327,6 +1654,8 @@ def main() -> None:
         "anim_auth_hero.json": build_auth_hero(),
         "anim_email_verify.json": build_email_verify(),
         "anim_verify_success.json": build_verify_success(),
+        "anim_spend_saved.json": build_spend_saved(),
+        "anim_loading.json": build_loading(),
     }
 
     for filename, comp in outputs.items():
@@ -1335,6 +1664,10 @@ def main() -> None:
         raw = json.dumps(comp, separators=(",", ":"))
         target.write_text(raw, encoding="utf-8")
         print(f"Generated {target.relative_to(root)} ({len(raw):,} bytes, {len(comp['layers'])} layers, {comp['op']} frames @ {comp['fr']}fps)")
+
+    chime_target = out_dir / "sound_spend_saved.wav"
+    chime_bytes = build_spend_saved_chime(chime_target)
+    print(f"Generated {chime_target.relative_to(root)} ({chime_bytes:,} bytes, 44.1kHz stereo PCM chime)")
 
 
 if __name__ == "__main__":

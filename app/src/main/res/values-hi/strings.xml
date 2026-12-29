@@ -204,6 +204,22 @@
     <string name="reset">रीसेट</string>
     <string name="max">अधिकतम</string>
     <string name="filter_by_app">ऐप द्वारा फ़िल्टर करें</string>
+    <string name="filters_title">फ़िल्टर</string>
+    <string name="filter_time_period">समय अवधि</string>
+    <string name="filter_time_all">सभी समय</string>
+    <string name="filter_time_week">इस सप्ताह</string>
+    <string name="filter_time_month">इस महीने</string>
+    <string name="filter_time_year">इस वर्ष</string>
+    <string name="filter_payment_type">भुगतान प्रकार</string>
+    <string name="filter_amount_range">राशि सीमा</string>
+    <string name="filter_clear">हटाएं</string>
+    <string name="filter_show_one">1 लेनदेन दिखाएं</string>
+    <string name="filter_show_count">%1$d लेनदेन दिखाएं</string>
+    <string name="filter_no_matches">कोई मेल खाता लेनदेन नहीं</string>
+    <string name="filter_active_count_cd">%1$d सक्रिय फ़िल्टर</string>
+    <string name="filter_remove_cd">%1$s फ़िल्टर हटाएं</string>
+    <string name="history_transaction_count_one">1 प्रविष्टि</string>
+    <string name="history_transaction_count">%1$d प्रविष्टियाँ</string>
 
     <!-- Recycle Bin & History Trash -->
     <string name="recycle_bin">रीसायकल बिन</string>
@@ -553,4 +569,21 @@
     <string name="custom_presets_none">अभी तक कुछ नहीं जोड़ा</string>
     <string name="custom_name_exists">सूची में पहले से है</string>
     <string name="custom_presets_full">सूची भरी है - पहले एक हटाएं</string>
+    <string name="privacy_mode_title">प्राइवेसी मोड</string>
+    <string name="privacy_mode_subtitle">ऐप में खर्च की राशि छिपाएं</string>
+    <string name="privacy_mode_hide_amounts">राशि छिपाएं</string>
+    <string name="privacy_mode_show_amounts">राशि दिखाएं</string>
+    <string name="calculator_toggle_cd">कैलकुलेटर पैड खोलें या बंद करें</string>
+    <string name="settings_section_account">खाता और गोपनीयता</string>
+    <string name="settings_section_account_subtitle">सुरक्षा, बायोमेट्रिक और गोपनीयता</string>
+    <string name="settings_section_ai">AI</string>
+    <string name="settings_section_ai_subtitle">असिस्टेंट, डिफ़ॉल्ट और कस्टम प्रीसेट</string>
+    <string name="settings_section_app">ऐप सेटिंग्स</string>
+    <string name="settings_section_app_subtitle">भाषा, थीम और मासिक बजट</string>
+    <string name="settings_section_tools">टूल्स और रीकैप</string>
+    <string name="settings_section_tools_subtitle">आवर्ती बिल, नोट्स और रैप्ड</string>
+    <string name="settings_section_more">अधिक</string>
+    <string name="expense_logged_title">खर्च दर्ज हुआ</string>
+    <string name="bill_paid_title">बिल भुगतान चिह्नित</string>
+    <string name="ai_analyzing_label">आपका खर्च समझ रहा हूँ…</string>
 </resources>

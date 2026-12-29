@@ -1139,6 +1139,12 @@ class SpendViewModel @Inject constructor(
         }
     }
 
+    fun updatePrivacyModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            aiPrefsRepository.updatePrivacyMode(enabled)
+        }
+    }
+
 
     fun updateE2eEncryptionEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -1695,7 +1701,16 @@ class SpendViewModel @Inject constructor(
                 }.map { (hour, items) ->
                     val total = items.sumOf { it.amount }
                     val hourStr = String.format(Locale.getDefault(), "%02d:00", hour)
-                    TrendPoint(label = hourStr, amount = total, sortKey = hour)
+                    val sampleTs = items.minOf { it.timestamp }
+                    val bucketStart = Calendar.getInstance().apply {
+                        timeInMillis = sampleTs
+                        set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                    val bucketEnd = Calendar.getInstance().apply {
+                        timeInMillis = bucketStart
+                        add(Calendar.HOUR_OF_DAY, 1)
+                    }.timeInMillis - 1L
+                    TrendPoint(label = hourStr, amount = total, sortKey = hour, range = bucketStart to bucketEnd)
                 }.sortedBy { it.sortKey }
             }
             TimeFilter.WEEK -> {
@@ -1707,7 +1722,12 @@ class SpendViewModel @Inject constructor(
                 }.map { (dayOfWeek, items) ->
                     val total = items.sumOf { it.amount }
                     val name = dayNames.getOrElse(dayOfWeek - 1) { "Day" }
-                    TrendPoint(label = name, amount = total, sortKey = dayOfWeek)
+                    val dayStart = startOfDayOf(items.minOf { it.timestamp })
+                    val dayEnd = Calendar.getInstance().apply {
+                        timeInMillis = dayStart
+                        add(Calendar.DAY_OF_YEAR, 1)
+                    }.timeInMillis - 1L
+                    TrendPoint(label = name, amount = total, sortKey = dayOfWeek, range = dayStart to dayEnd)
                 }.sortedBy { it.sortKey }
             }
             TimeFilter.MONTH -> {
@@ -1734,7 +1754,17 @@ class SpendViewModel @Inject constructor(
                 }.map { (monthNum, items) ->
                     val total = items.sumOf { it.amount }
                     val name = MONTH_ABBREVIATIONS.getOrElse(monthNum) { "Month" }
-                    TrendPoint(label = name, amount = total, sortKey = monthNum)
+                    val monthStart = Calendar.getInstance().apply {
+                        timeInMillis = items.minOf { it.timestamp }
+                        set(Calendar.DAY_OF_MONTH, 1)
+                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                    val monthEnd = Calendar.getInstance().apply {
+                        timeInMillis = monthStart
+                        add(Calendar.MONTH, 1)
+                    }.timeInMillis - 1L
+                    TrendPoint(label = name, amount = total, sortKey = monthNum, range = monthStart to monthEnd)
                 }.sortedBy { it.sortKey }
             }
             TimeFilter.ALL -> {
@@ -1744,7 +1774,15 @@ class SpendViewModel @Inject constructor(
                     calendar.get(Calendar.YEAR)
                 }.map { (yr, items) ->
                     val total = items.sumOf { it.amount }
-                    TrendPoint(label = yr.toString(), amount = total, sortKey = yr)
+                    val yearStart = Calendar.getInstance().apply {
+                        clear()
+                        set(yr, Calendar.JANUARY, 1, 0, 0, 0)
+                    }.timeInMillis
+                    val yearEnd = Calendar.getInstance().apply {
+                        clear()
+                        set(yr + 1, Calendar.JANUARY, 1, 0, 0, 0)
+                    }.timeInMillis - 1L
+                    TrendPoint(label = yr.toString(), amount = total, sortKey = yr, range = yearStart to yearEnd)
                 }.sortedBy { it.sortKey }
             }
             TimeFilter.CUSTOM -> {
@@ -1767,10 +1805,15 @@ class SpendViewModel @Inject constructor(
                             timeInMillis = start
                             add(Calendar.DAY_OF_YEAR, offset)
                         }.timeInMillis
+                        val dayEnd = Calendar.getInstance().apply {
+                            timeInMillis = day
+                            add(Calendar.DAY_OF_YEAR, 1)
+                        }.timeInMillis - 1L
                         TrendPoint(
                             label = sdf.format(day),
                             amount = byDay[day]?.sumOf { it.amount } ?: 0.0,
-                            sortKey = offset
+                            sortKey = offset,
+                            range = day to dayEnd
                         )
                     }
                 }
@@ -1816,7 +1859,8 @@ class SpendViewModel @Inject constructor(
                 label = weekBucketLabel(bucketStart, bucketEnd, labelCal),
                 amount = spends.filter { it.timestamp in bucketStart until bucketEndExclusive }
                     .sumOf { it.amount },
-                sortKey = index++
+                sortKey = index++,
+                range = bucketStart to (bucketEndExclusive - 1L)
             )
             cursor.timeInMillis = bucketEndExclusive
         }
@@ -1876,6 +1920,7 @@ data class SpendingAnalytics(
 data class TrendPoint(
     val label: String,
     val amount: Double,
-    val sortKey: Int
+    val sortKey: Int,
+    val range: Pair<Long, Long>? = null
 )
 

@@ -2,6 +2,12 @@ package com.alpha.spendtracker.widget
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -81,7 +87,8 @@ private sealed interface SummaryState {
     data class Loaded(
         val today: String,
         val month: String,
-        val topPurpose: String?
+        val topPurpose: String?,
+        val sparkline: Bitmap?
     ) : SummaryState
 }
 
@@ -158,11 +165,75 @@ class SpendSummaryWidget : GlanceAppWidget() {
             ?.takeIf { it.value > 0 }
             ?.key
 
+        // Build a 7-day rolling spend trend for the mini sparkline inside this month's window.
+        val dailyBuckets = MutableList(7) { 0.0 }
+        val dayMs = 24L * 60L * 60L * 1000L
+        monthSpends.forEach { spend ->
+            val daysAgo = ((todayStart - spend.timestamp) / dayMs).toInt()
+            val idx = when {
+                spend.timestamp >= todayStart && spend.timestamp < tomorrowStart -> 6
+                daysAgo in 0..5 -> 5 - daysAgo
+                else -> -1
+            }
+            if (idx in 0..6) dailyBuckets[idx] += spend.amount
+        }
+        val sparkline = if (dailyBuckets.any { it > 0.0 }) renderSparklineBitmap(context, dailyBuckets) else null
+
         return SummaryState.Loaded(
             today = "$currency${formatCurrencyRounded(todayTotal)}",
             month = "$currency${formatCurrencyRounded(monthTotal)}",
-            topPurpose = topPurpose?.let { getLocalizedPresetName(it) }
+            topPurpose = topPurpose?.let { getLocalizedPresetName(it) },
+            sparkline = sparkline
         )
+    }
+
+    private fun renderSparklineBitmap(context: Context, values: List<Double>): Bitmap {
+        val density = context.resources.displayMetrics.density
+        val w = (76f * density).toInt().coerceAtLeast(1)
+        val h = (26f * density).toInt().coerceAtLeast(1)
+        val pad = 3f * density
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val maxVal = values.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
+
+        val points = values.mapIndexed { i, v ->
+            val x = pad + (i.toFloat() / (values.size - 1).coerceAtLeast(1)) * (w - pad * 2f)
+            val y = (h - pad) - ((v / maxVal).toFloat() * (h - pad * 2f))
+            x to y
+        }
+        val linePath = Path().apply {
+            moveTo(points.first().first, points.first().second)
+            for (i in 0 until points.lastIndex) {
+                val (x0, y0) = points[i]
+                val (x1, y1) = points[i + 1]
+                val midX = (x0 + x1) * 0.5f
+                cubicTo(midX, y0, midX, y1, x1, y1)
+            }
+        }
+        val fillPath = Path(linePath).apply {
+            lineTo(points.last().first, h.toFloat())
+            lineTo(points.first().first, h.toFloat())
+            close()
+        }
+        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val strokeColor = if (isNight) 0xFF9D8BFF.toInt() else 0xFF5D45E8.toInt()
+        val fillTop = if (isNight) 0x559D8BFF else 0x445D45E8
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), fillTop, 0x00000000, Shader.TileMode.CLAMP)
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = strokeColor
+            strokeWidth = 2.2f * density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(linePath, linePaint)
+        return bitmap
     }
 
     /**
@@ -257,22 +328,35 @@ class SpendSummaryWidget : GlanceAppWidget() {
 
                 Spacer(modifier = GlanceModifier.width(8.dp))
 
-                // "+" opens the same AI quick-add overlay as QuickAddWidget (which itself
-                // redirects to sign-in when signed out).
-                Box(
-                    modifier = GlanceModifier
-                        .size(40.dp)
-                        .background(SummaryWidgetColors.addButton)
-                        .cornerRadius(20.dp)
-                        .clickable(quickAdd),
-                    contentAlignment = Alignment.Center
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        provider = ImageProvider(R.drawable.ic_add_widget),
-                        contentDescription = labels.quickAdd,
-                        modifier = GlanceModifier.size(22.dp),
-                        colorFilter = ColorFilter.tint(SummaryWidgetColors.accent)
-                    )
+                    // "+" opens the same AI quick-add overlay as QuickAddWidget (which itself
+                    // redirects to sign-in when signed out).
+                    Box(
+                        modifier = GlanceModifier
+                            .size(40.dp)
+                            .background(SummaryWidgetColors.addButton)
+                            .cornerRadius(20.dp)
+                            .clickable(quickAdd),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_add_widget),
+                            contentDescription = labels.quickAdd,
+                            modifier = GlanceModifier.size(22.dp),
+                            colorFilter = ColorFilter.tint(SummaryWidgetColors.accent)
+                        )
+                    }
+                    if (state is SummaryState.Loaded && state.sparkline != null) {
+                        Spacer(modifier = GlanceModifier.height(6.dp))
+                        Image(
+                            provider = ImageProvider(state.sparkline),
+                            contentDescription = null,
+                            modifier = GlanceModifier.width(68.dp).height(24.dp)
+                        )
+                    }
                 }
             }
         }

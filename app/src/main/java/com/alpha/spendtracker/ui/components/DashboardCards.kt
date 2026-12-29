@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,12 +68,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.alpha.spendtracker.ui.theme.isAppInDarkTheme
+import com.alpha.spendtracker.ui.theme.rememberAppHaptics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpha.spendtracker.ui.theme.MotionDuration
 import com.alpha.spendtracker.ui.theme.MotionEasing
+import com.alpha.spendtracker.ui.theme.NumberRollEasing
 import com.alpha.spendtracker.ui.theme.Radius
 import com.alpha.spendtracker.ui.theme.Sizes
 import com.alpha.spendtracker.ui.theme.Spacing
@@ -196,6 +202,8 @@ fun TotalSpentHeroCard(
     transactionCount: Int,
     dateRange: Pair<Long, Long>? = null,
     periodDeltaPct: Double? = null,
+    privacyHidden: Boolean = LocalPrivacyMode.current,
+    onTogglePrivacy: (() -> Unit)? = null,
     onLentClick: (() -> Unit)? = null,
     onTransactionsClick: (() -> Unit)? = null
 ) {
@@ -216,70 +224,89 @@ fun TotalSpentHeroCard(
         stringResource(R.string.transactions_count, transactionCount)
     }
 
-    val reduceMotion = rememberReduceMotion()
-
-    val animatedTotal by animateFloatAsState(
-        targetValue = totalAmount.toFloat(),
-        animationSpec = tween(motionDuration(MotionDuration.LONG, reduceMotion)),
-        label = "hero_total_countup"
-    )
-    val displayTotal = if (reduceMotion) totalAmount else animatedTotal.toDouble()
+    val appHaptics = rememberAppHaptics()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        border = null,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(Spacing.lg)) {
-            Text(
-                text = titleText,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-            )
-            Spacer(modifier = Modifier.height(Spacing.xs))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "₹ ${formatCurrencyRounded(displayTotal)}",
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.displaySmall.asMoney(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (periodDeltaPct != null) {
-                    HeroDeltaChip(periodDeltaPct)
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(Spacing.lg)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    )
+                    if (onTogglePrivacy != null) {
+                        IconButton(
+                            onClick = {
+                                appHaptics.tick()
+                                onTogglePrivacy()
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
                             Icon(
-                                Icons.Rounded.AccountBalanceWallet,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.onSurface
+                                imageVector = if (privacyHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = stringResource(
+                                    if (privacyHidden) R.string.privacy_mode_show_amounts else R.string.privacy_mode_hide_amounts
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
-            }
+                Spacer(modifier = Modifier.height(Spacing.xs))
 
-            Spacer(modifier = Modifier.height(Spacing.md))
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), thickness = 1.dp)
-            Spacer(modifier = Modifier.height(Spacing.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RollingAmountText(
+                        text = "₹ ${formatCurrencyRounded(totalAmount)}",
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.displaySmall.asMoney(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        privacyHidden = privacyHidden,
+                        numericValue = totalAmount,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (periodDeltaPct != null) {
+                        HeroDeltaChip(periodDeltaPct)
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(Spacing.md))
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), thickness = 1.dp)
+                Spacer(modifier = Modifier.height(Spacing.md))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -329,6 +356,7 @@ fun TotalSpentHeroCard(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -336,12 +364,17 @@ fun TotalSpentHeroCard(
 @Composable
 private fun HeroDeltaChip(deltaPct: Double) {
     val locale = LocalConfiguration.current.locales[0]
-    val absPct = abs(deltaPct)
+    val reduceMotion = rememberReduceMotion()
+    val animatedAbsPct by animateFloatAsState(
+        targetValue = abs(deltaPct).toFloat(),
+        animationSpec = tween(motionDuration(MotionDuration.NUMBER_ROLL, reduceMotion), easing = NumberRollEasing),
+        label = "hero_delta_pct"
+    )
     val isDecrease = deltaPct <= 0
     val arrow = if (isDecrease) "↓↓" else "↑↑"
     val pctColor = if (isDecrease) MaterialTheme.colorScheme.secondary
                    else MaterialTheme.colorScheme.error
-    val pctText = String.format(locale, "%s %.1f%%", arrow, absPct)
+    val pctText = String.format(locale, "%s %.1f%%", arrow, if (reduceMotion) abs(deltaPct) else animatedAbsPct.toDouble())
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
@@ -556,13 +589,30 @@ private fun StatTile(
             } else {
                 MaterialTheme.typography.titleMedium.asMoney()
             }
-            Text(
-                text = value,
-                style = valueStyle,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            val privacyHidden = LocalPrivacyMode.current
+            if (value.contains("₹")) {
+                val parsedNumeric = remember(value) {
+                    value.filter { it.isDigit() || it == '.' }.toDoubleOrNull()
+                }
+                RollingAmountText(
+                    text = value,
+                    style = valueStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    privacyHidden = privacyHidden,
+                    numericValue = parsedNumeric,
+                    durationMillis = MotionDuration.NUMBER_ROLL,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = value,
+                    style = valueStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
@@ -606,6 +656,7 @@ fun WhereItWentCard(
     trendPoints: List<TrendPoint>,
     onCategoryClick: (String) -> Unit,
     onPurposeClick: (String) -> Unit,
+    onTrendBarClick: ((TrendPoint) -> Unit)? = null,
     onViewAllClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -686,7 +737,8 @@ fun WhereItWentCard(
                     else -> SpendingTrendBarChart(
                         trendPoints = trendPoints,
                         modifier = Modifier.fillMaxWidth(),
-                        inCard = true
+                        inCard = true,
+                        onBarClick = onTrendBarClick
                     )
                 }
             }
@@ -841,9 +893,15 @@ fun MonthlyBudgetCard(
                 val reduceMotion = rememberReduceMotion()
                 val animatedProgress by animateFloatAsState(
                     targetValue = progressRatio.coerceIn(0f, 1f),
-                    animationSpec = tween(if (reduceMotion) 0 else MotionDuration.MEDIUM),
+                    animationSpec = tween(motionDuration(MotionDuration.NUMBER_ROLL, reduceMotion), easing = NumberRollEasing),
                     label = "budget_progress"
                 )
+                val animatedSpent by animateFloatAsState(
+                    targetValue = monthlySpent.toFloat(),
+                    animationSpec = tween(motionDuration(MotionDuration.NUMBER_ROLL, reduceMotion), easing = NumberRollEasing),
+                    label = "budget_spent_roll"
+                )
+                val displayMonthlySpent = if (reduceMotion) monthlySpent else animatedSpent.toDouble()
 
                 val (statusText, targetStatusColor, targetProgressColor) = when {
                     progressRatio < 0.75f -> Triple(
@@ -893,6 +951,9 @@ fun MonthlyBudgetCard(
                     verticalArrangement = Arrangement.spacedBy(Spacing.xs)
                 ) {
                     // Spent vs Budget and Status text
+                    val privacyHidden = LocalPrivacyMode.current
+                    val spentStr = "$currency${formatCurrencyRounded(displayMonthlySpent)}"
+                    val budgetStr = "$currency${formatCurrencyRounded(monthlyBudget)}"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -901,8 +962,8 @@ fun MonthlyBudgetCard(
                         Text(
                             text = stringResource(
                                 R.string.budget_spent_fmt,
-                                "$currency${formatCurrencyRounded(monthlySpent)}",
-                                "$currency${formatCurrencyRounded(monthlyBudget)}"
+                                if (privacyHidden) maskAmountText(spentStr) else spentStr,
+                                if (privacyHidden) maskAmountText(budgetStr) else budgetStr
                             ),
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -926,22 +987,24 @@ fun MonthlyBudgetCard(
                     )
 
                     // Daily Pace
-                    val remainingBudget = monthlyBudget - monthlySpent
+                    val remainingBudget = monthlyBudget - displayMonthlySpent
                     if (remainingBudget >= 0) {
                         val dailyAllowance = remainingBudget / remainingDays
+                        val dailyStr = "$currency${formatCurrencyRounded(dailyAllowance)}"
                         Text(
                             text = stringResource(
                                 R.string.recommended_daily_budget,
-                                "$currency${formatCurrencyRounded(dailyAllowance)}"
+                                if (privacyHidden) maskAmountText(dailyStr) else dailyStr
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        val overStr = "$currency${formatCurrencyRounded(abs(remainingBudget))}"
                         Text(
                             text = stringResource(
                                 R.string.over_budget_by,
-                                "$currency${formatCurrencyRounded(abs(remainingBudget))}"
+                                if (privacyHidden) maskAmountText(overStr) else overStr
                             ),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.error
